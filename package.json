@@ -1,0 +1,15 @@
+{
+  "name": "packetscope",
+  "version": "1.0.0",
+  "description": "A Wireshark-style packet capture analyzer that runs entirely in the browser, with attack detection and AI explanations.",
+  "license": "MIT",
+  "author": "Mohanraam Vasanthi Krishna",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"test/*.test.js\"",
+    "demo-pcap": "python3 scripts/make_demo_pcap.py samples/demo.pcap"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
