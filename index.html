@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packetscope</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical, exact, calm; a lab instrument that also speaks plain English.
+   IDEA: a scientific plate of a packet: the wire, the specimen, the labelled layers.
+   PICTURE: the wire between two machines with layered packets travelling it; the analyzer itself once a file is open.
+   COLOUR and TYPE: white / night #0f1217, ink #10131a, prussian #0b4f8a for structure, carmine #c1121f only for danger. Literata + IBM Plex Mono for data.
+   LAYOUT: compact toolbar, then the working instrument full width; packet list over details and bytes. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e6e9ef);--mute:light-dark(#596173,#9aa3b4);
+ --line:light-dark(#e2e5eb,#262c37);--panel:light-dark(#f4f6f9,#151a22);--panel2:light-dark(#eaeef4,#1b212b);
+ --pr:light-dark(#0b4f8a,#6aa9e8);--prs:light-dark(#dce9f6,#173252);--cr:light-dark(#c1121f,#ff6b6f);--crs:light-dark(#fbe4e6,#3a1519);
+ --amb:light-dark(#8a5a00,#e3b45a);--vio:light-dark(#5b3a96,#b39ae8);--sel:light-dark(#cfe2f6,#1f3d63)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,serif;overflow-x:clip}
+.mono,code,pre,.plist,.hex,.tree,table.num td,.chip b{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+code{overflow-wrap:anywhere;font-size:.92em}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px)}
+button,input{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--pr);background:var(--pr);color:light-dark(#fff,#0b1520);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--pr)}
+.btn.small{min-height:36px;padding:0 12px;font-size:14px}
+.btn:hover{filter:brightness(1.08)}
+:focus-visible{outline:3px solid var(--pr);outline-offset:2px}
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px max(4vw,16px);background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:20px;margin-right:auto}
+.brand svg{width:30px;height:30px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+/* hero */
+.hero h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;margin:0 0 14px;text-wrap:balance;font-weight:600;max-width:20ch}
+.hero p.lead{font-size:17px;max-width:62ch;margin:0 0 22px;color:var(--mute)}
+.drop{margin-top:26px;border:1.5px dashed color-mix(in srgb,var(--pr) 45%,var(--line));border-radius:14px;background:var(--panel);padding:clamp(14px,2vw,24px);display:grid;gap:16px}
+.drop svg{width:100%;height:auto;display:block}
+.drop .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.drag .drop,.drag .dropall{outline:3px solid var(--pr);outline-offset:4px}
+#status{min-height:1.5em;font-size:15px}#status.err{color:var(--cr)}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:18px;margin-top:28px}
+.feat h3{font-size:17px;margin:0 0 4px}.feat p{margin:0;color:var(--mute);font-size:15px}
+.pk{animation:travel 7s linear infinite}
+@keyframes travel{from{transform:translateX(0)}to{transform:translateX(560px)}}
+@media (prefers-reduced-motion:reduce){.pk{animation:none}}
+/* app */
+.sum{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;padding:16px max(4vw,16px) 6px}
+.sum h2{font-size:22px;margin:0 8px 0 0;font-weight:600;overflow-wrap:anywhere}
+.chip{font-size:14px;color:var(--mute);white-space:nowrap}.chip b{color:var(--ink);font-weight:500}
+.chip.bad b{color:var(--cr)}
+.fbar{display:flex;gap:8px;flex-wrap:wrap;padding:8px max(4vw,16px)}
+.fbar input{flex:1 1 320px;min-height:44px;font:16px "IBM Plex Mono",monospace;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+.fbar input.bad{border-color:var(--cr);background:var(--crs)}
+.fmsg{padding:0 max(4vw,16px);font-size:14px;color:var(--mute);min-height:1.4em}.fmsg.err{color:var(--cr)}
+.ex{display:flex;flex-wrap:wrap;gap:6px;padding:0 max(4vw,16px) 6px}
+.ex button{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 10px;font:13px "IBM Plex Mono",monospace;cursor:pointer;min-height:32px}
+.tabs{display:flex;gap:4px;padding:10px max(4vw,16px) 0;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{flex:none;border:0;background:none;padding:10px 14px;min-height:44px;cursor:pointer;border-bottom:3px solid transparent;font-weight:600;color:var(--mute);white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--pr)}
+.tabs .c{display:inline-block;min-width:22px;padding:0 6px;margin-left:6px;border-radius:999px;background:var(--panel2);font-size:13px;text-align:center}
+.tabs .c.bad{background:var(--cr);color:#fff}
+.view{padding:16px max(4vw,16px) 40px}
+/* packet list */
+.plist{height:min(46vh,480px);min-height:240px;overflow:auto;border:1px solid var(--line);border-radius:10px;font-size:13px;outline-offset:-3px}
+.pinner{position:relative;min-width:900px}
+.phead,.prow{display:grid;grid-template-columns:62px 92px minmax(0,1fr) minmax(0,1fr) 72px 58px minmax(0,2.4fr);align-items:center}
+.phead{position:sticky;top:0;z-index:2;height:30px;background:var(--panel2);font:600 13px Literata,serif;border-bottom:1px solid var(--line)}
+.phead span,.prow span{padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow{position:absolute;left:0;right:0;height:26px;cursor:pointer;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.prow:hover{background:var(--panel)}
+.prow.flag{background:color-mix(in srgb,var(--crs) 70%,transparent)}
+.prow.flag .n::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--cr);margin-right:6px;vertical-align:1px}
+.prow.sel,.prow.sel:hover{background:var(--sel)}
+.r{text-align:right}
+.pp{font-weight:500;font-size:12px;padding:1px 6px;border-radius:4px;background:var(--panel2)}
+.p-tls .pp{background:var(--prs);color:var(--pr)}.p-clear .pp{background:var(--crs);color:var(--cr)}
+.p-dns .pp{background:color-mix(in srgb,var(--amb) 16%,transparent);color:var(--amb)}.p-arp .pp{background:color-mix(in srgb,var(--vio) 16%,transparent);color:var(--vio)}
+.dgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px}
+@media(max-width:900px){.dgrid{grid-template-columns:minmax(0,1fr)}}
+.box{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.box>h3{margin:0;padding:10px 14px;font-size:15px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.plain{padding:14px;background:var(--prs);border-bottom:1px solid var(--line);font-size:16px}
+.plain.bad{background:var(--crs)}
+.plain small{display:block;font-size:13px;color:var(--mute);margin-bottom:2px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tree{font-size:13px;padding:6px 0;max-height:440px;overflow:auto}
+.tree details>summary,.tree .fl{padding:3px 14px;cursor:pointer;list-style-position:inside;overflow-wrap:anywhere}
+.tree details details>summary,.tree details .fl{padding-left:32px}
+.tree details details .fl{padding-left:52px}
+.tree .layer>summary{font-weight:500}
+.tree .on{background:var(--sel)}
+.tree b{font-weight:500;color:var(--pr)}
+.hex{font-size:12px;padding:10px 12px;overflow:auto;max-height:440px;line-height:1.7}
+.hl{display:flex;gap:10px;white-space:pre}.hl>span{flex:none}
+.ho{color:var(--mute)}
+.hx i,.ha i{font-style:normal;cursor:pointer;border-radius:2px}
+.hx i{padding:0 1px}.hx i:nth-child(8){margin-right:6px}
+.hx i.on,.ha i.on{background:var(--pr);color:light-dark(#fff,#0b1520)}
+/* insights */
+.ok{padding:28px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.cards{display:grid;gap:16px;max-width:980px}
+.card{border:1px solid var(--line);border-radius:12px;padding:18px clamp(14px,2vw,22px);background:var(--bg)}
+.card.s-critical{border-color:color-mix(in srgb,var(--cr) 55%,var(--line))}
+.card h3{font-size:clamp(19px,2.2vw,23px);line-height:1.2;margin:6px 0 10px;text-wrap:balance}
+.card p{margin:0 0 12px;max-width:72ch}
+.card h4{margin:0 0 4px;font-size:14px;color:var(--mute)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:4px 22px}
+.sev{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:999px}
+.s-critical .sev{background:var(--cr);color:#fff}.s-high .sev{background:var(--crs);color:var(--cr)}
+.s-medium .sev{background:color-mix(in srgb,var(--amb) 18%,transparent);color:var(--amb)}.s-info .sev{background:var(--prs);color:var(--pr)}
+.card ul{margin:0 0 14px;padding-left:20px;font-size:15px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:600;background:var(--panel);white-space:nowrap}
+td.n,th.n{text-align:right;white-space:nowrap}
+.creds{margin:4px 0 14px}
+.creds td{font-family:"IBM Plex Mono",monospace;overflow-wrap:anywhere}
+.reveal{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:2px 8px;cursor:pointer;margin-left:6px;font:13px Literata,serif;min-height:30px}
+.scroll{overflow-x:auto}
+.conv tbody tr{cursor:pointer}.conv tbody tr:hover{background:var(--panel)}
+th button{all:unset;cursor:pointer}th button:focus-visible{outline:2px solid var(--pr)}
+/* stats */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:18px}
+.sgrid .box{padding-bottom:10px}
+.bars{padding:10px 14px;display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.bar .t{height:14px;background:var(--panel2);border-radius:3px;overflow:hidden;display:flex}
+.bar .t i{display:block;height:100%;background:var(--pr)}.bar .t i+i{background:color-mix(in srgb,var(--pr) 45%,var(--bg))}
+.bar .v{font:13px "IBM Plex Mono",monospace;color:var(--mute);white-space:nowrap}
+.bar .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:"IBM Plex Mono",monospace;font-size:13px}
+.fig{position:relative;min-height:260px;margin:8px 10px 0}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig .b{fill:var(--pr)}.fig .bf{fill:var(--cr)}.fig .g{stroke:var(--line)}.fig text{fill:var(--mute);font:12px "IBM Plex Mono",monospace}
+.legend{display:flex;gap:16px;padding:6px 14px;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:0}
+/* modal */
+.modal{position:fixed;inset:0;z-index:50;background:rgb(0 0 0/.45);display:none;align-items:center;justify-content:center;padding:16px}
+.modal.open{display:flex}
+.mbox{background:var(--bg);border-radius:12px;width:min(980px,100%);max-height:88vh;display:flex;flex-direction:column;border:1px solid var(--line)}
+.mhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line)}
+.mhead h3{margin:0 auto 0 0;font-size:17px;overflow-wrap:anywhere}
+.mbody{overflow:auto;padding:12px 16px}
+.seg{margin-bottom:10px}.seg .who{font:12px "IBM Plex Mono",monospace;color:var(--mute)}
+.seg pre{margin:2px 0 0;padding:8px 10px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.seg.a pre{background:var(--prs)}.seg.b pre{background:var(--crs)}
+foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+/* AI */
+.ai{max-width:900px;display:grid;gap:14px}
+.aihead{display:flex;gap:14px 24px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between}
+.aihead h3{margin:0 0 4px;font-size:clamp(20px,2.4vw,26px)}.aihead p{margin:0;color:var(--mute);max-width:60ch;font-size:15px}
+.keybox{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--panel);display:grid;gap:10px}
+.keybox p{margin:0;font-size:14px;color:var(--mute)}
+.keyrow{display:flex;gap:8px;flex-wrap:wrap}.keyrow input[type=password]{flex:1 1 260px;min-height:44px;font:16px "IBM Plex Mono",monospace;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+.keybox label.cb{display:flex;gap:8px;align-items:center;font-size:14px}
+.turn{border:1px solid var(--line);border-radius:12px;padding:14px 18px;background:var(--bg)}
+.turn.q{background:var(--panel);border-style:dashed;font-size:15px}
+.turn.err{border-color:var(--cr);color:var(--cr)}
+.md h4{margin:14px 0 4px;font-size:17px}.md h4:first-child{margin-top:0}.md p{margin:0 0 10px}.md ul,.md ol{margin:0 0 10px;padding-left:22px}.md li{margin:2px 0}
+.md code{background:var(--panel2);padding:1px 5px;border-radius:4px}
+.askrow{display:flex;gap:8px;flex-wrap:wrap}.askrow input{flex:1 1 300px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:16px}
+.sent summary{cursor:pointer;color:var(--mute);font-size:14px;min-height:32px}
+.sent pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);padding:12px;border-radius:8px;max-height:320px;overflow:auto}
+.dots::after{content:"…";animation:blink 1s steps(2) infinite}@keyframes blink{50%{opacity:.2}}
+[hidden]{display:none!important}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-family:Literata,serif;color:var(--mute)}.stack td:empty{display:none}.hero h1{max-width:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="13" cy="13" r="9" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M19.5 19.5 28 28" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><rect x="8" y="9" width="10" height="2.4" rx="1" fill="#0b4f8a"/><rect x="8" y="12" width="10" height="2.4" rx="1" fill="#3f7cb8"/><rect x="8" y="15" width="7" height="2.4" rx="1" fill="#c1121f"/></svg>Packetscope</div>
+  <label class="btn small ghost" for="file">Open capture</label>
+  <button class="btn small" id="demo2" type="button">Load demo capture</button>
+  <input type="file" id="file" accept=".pcap,.pcapng,.cap,.dmp,application/vnd.tcpdump.pcap">
+</header>
+
+<section class="hero band" id="hero">
+  <h1>See what really happened on your network</h1>
+  <p class="lead">Open a Wireshark or tcpdump capture and Packetscope reads every packet: who talked to whom, what was sent in plain text, and what looks like an attack. Everything runs in this browser tab. Your file is never uploaded.</p>
+  <div class="drop dropall" id="drop">
+    <svg viewBox="0 0 1000 250" role="img" aria-label="Two machines connected by a wire, with layered packets travelling between them and one packet magnified to show its Ethernet, IP, TCP and data layers">
+      <defs>
+        <linearGradient id="gscr" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#0b4f8a" stop-opacity=".18"/><stop offset="1" stop-color="#0b4f8a" stop-opacity=".04"/></linearGradient>
+        <g id="pkt"><rect width="44" height="30" rx="4" fill="#fff" stroke="#0b4f8a" stroke-opacity=".4"/><rect x="4" y="4" width="36" height="5" rx="1.5" fill="#8a94a6"/><rect x="4" y="10.5" width="36" height="5" rx="1.5" fill="#0b4f8a"/><rect x="4" y="17" width="36" height="5" rx="1.5" fill="#3f7cb8"/><rect x="4" y="23.5" width="24" height="3" rx="1.5" fill="#c1121f"/></g>
+      </defs>
+      <ellipse cx="120" cy="214" rx="96" ry="10" fill="#10131a" opacity=".08"/>
+      <rect x="44" y="88" width="152" height="100" rx="8" fill="#1b2330"/><rect x="52" y="96" width="136" height="84" rx="4" fill="url(#gscr)" stroke="#6aa9e8" stroke-opacity=".35"/>
+      <path d="M30 196h180l-10 14H40z" fill="#2a3442"/><rect x="62" y="110" width="70" height="5" rx="2" fill="#6aa9e8" opacity=".7"/><rect x="62" y="122" width="100" height="5" rx="2" fill="#6aa9e8" opacity=".4"/><rect x="62" y="134" width="84" height="5" rx="2" fill="#6aa9e8" opacity=".4"/>
+      <ellipse cx="880" cy="214" rx="80" ry="10" fill="#10131a" opacity=".08"/>
+      <rect x="818" y="64" width="124" height="148" rx="8" fill="#1b2330"/>
+      <g fill="#2a3442"><rect x="830" y="78" width="100" height="30" rx="4"/><rect x="830" y="116" width="100" height="30" rx="4"/><rect x="830" y="154" width="100" height="30" rx="4"/></g>
+      <g fill="#6aa9e8"><circle cx="842" cy="93" r="3"/><circle cx="842" cy="131" r="3"/><circle cx="842" cy="169" r="3"/></g><circle cx="854" cy="131" r="3" fill="#c1121f"/>
+      <path d="M210 160 C 380 160, 420 168, 500 168 S 640 160, 818 160" fill="none" stroke="#8a94a6" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>
+      <g class="pk" style="animation-delay:0s"><use href="#pkt" x="200" y="146"/></g>
+      <g class="pk" style="animation-delay:-2.3s"><use href="#pkt" x="200" y="146"/></g>
+      <g class="pk" style="animation-delay:-4.6s"><use href="#pkt" x="200" y="146"/></g>
+      <circle cx="500" cy="82" r="64" fill="#fff" stroke="#10131a" stroke-width="5"/><path d="M546 128 566 150" stroke="#10131a" stroke-width="9" stroke-linecap="round"/>
+      <rect x="450" y="48" width="100" height="14" rx="3" fill="#8a94a6"/><rect x="450" y="66" width="100" height="14" rx="3" fill="#0b4f8a"/><rect x="450" y="84" width="100" height="14" rx="3" fill="#3f7cb8"/><rect x="450" y="102" width="62" height="14" rx="3" fill="#c1121f"/>
+      <g font-family="IBM Plex Mono,monospace" font-size="14" fill="#596173"><path d="M554 55h58M554 73h58M554 91h58M516 109h96" stroke="#8a94a6" stroke-width="1"/><text x="618" y="60">Ethernet: which device</text><text x="618" y="78">IP: which computer</text><text x="618" y="96">TCP: which program</text><text x="618" y="114">Data: what was said</text></g>
+    </svg>
+    <div class="row">
+      <div><strong>Drop a .pcap or .pcapng file here</strong><div id="status" role="status" aria-live="polite"></div></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><label class="btn ghost" for="file">Choose a file</label><button class="btn" id="demo" type="button">Try the demo capture</button></div>
+    </div>
+  </div>
+  <div class="feat">
+    <div><h3>Finds attacks for you</h3><p>Port scans, ARP spoofing, passwords sent in plain text, data hidden in DNS lookups, floods and sweeps, each explained with what to do next.</p></div>
+    <div><h3>Every packet in plain English</h3><p>Select any packet to read what it means, then open its layers and see the exact bytes they came from.</p></div>
+    <div><h3>Wireshark-style filters</h3><p>Type <code>http &amp;&amp; ip.addr==10.0.0.5</code> or <code>tcp.port in {80 443}</code>. Conversations, statistics and stream rebuilding are built in.</p></div>
+  </div>
+</section>
+
+<main id="app" hidden>
+  <div class="sum" id="sum"></div>
+  <form class="fbar" id="fform" autocomplete="off">
+    <input id="filter" aria-label="Display filter" placeholder="Filter, e.g. dns  ·  http && ip.addr==192.168.1.10  ·  tcp.port in {80 443}" spellcheck="false">
+    <button class="btn" type="submit">Apply</button><button class="btn ghost" type="button" id="fclear">Clear</button>
+  </form>
+  <div class="fmsg" id="fmsg" role="status"></div>
+  <div class="ex" id="ex"></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="t-ins" data-v="ins">Insights<span class="c" id="c-ins">0</span></button>
+    <button role="tab" id="t-pk" data-v="pk">Packets<span class="c" id="c-pk">0</span></button>
+    <button role="tab" id="t-cv" data-v="cv">Conversations<span class="c" id="c-cv">0</span></button>
+    <button role="tab" id="t-st" data-v="st">Statistics</button>
+    <button role="tab" id="t-ai" data-v="ai">Explain with AI</button>
+  </nav>
+  <section class="view" id="v-ins"></section>
+  <section class="view" id="v-pk" hidden>
+    <div class="plist" id="plist" tabindex="0" aria-label="Packet list. Use arrow keys to move.">
+      <div class="pinner" id="pspace"><div class="phead"><span>No.</span><span>Time</span><span>Source</span><span>Destination</span><span>Protocol</span><span class="r">Length</span><span>Info</span></div><div id="prows"></div></div>
+    </div>
+    <div class="dgrid">
+      <div class="box"><h3>Packet details</h3><div class="plain" id="plain"></div><div class="tree" id="tree"></div></div>
+      <div class="box"><h3>Bytes <span class="chip">click a field or a byte to match them up</span></h3><div class="hex" id="hex"></div></div>
+    </div>
+  </section>
+  <section class="view" id="v-cv" hidden></section>
+  <section class="view" id="v-st" hidden></section>
+  <section class="view" id="v-ai" hidden>
+    <div class="ai">
+      <div class="aihead"><div><h3>Explain this capture with AI</h3><p>Claude reads a short digest of the capture (hosts, conversations, names looked up, and the findings above) and explains what happened. Passwords and packet contents are never sent.</p></div>
+        <button class="btn" id="aigo" type="button">Explain this capture</button></div>
+      <div class="keybox" id="keybox" hidden>
+        <p>On this site the AI runs with your own Anthropic API key. It is kept in this browser tab and sent only to api.anthropic.com. Get one at console.anthropic.com.</p>
+        <form class="keyrow" id="keyform" autocomplete="off"><input type="password" id="apikey" placeholder="sk-ant-…" aria-label="Anthropic API key" spellcheck="false"><button class="btn" type="submit">Use this key</button></form>
+        <label class="cb"><input type="checkbox" id="keymem"> Remember the key until I close this tab</label>
+      </div>
+      <div id="aiout" class="ai" aria-live="polite"></div>
+      <form class="askrow" id="aiask" autocomplete="off"><input id="aiq" placeholder="Ask a follow-up, e.g. Which device should I check first?" aria-label="Question about this capture"><button class="btn" type="submit">Ask</button></form>
+      <details class="sent"><summary>What gets sent to the AI</summary><pre id="aisent"></pre></details>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle">
+  <div class="mbox"><div class="mhead"><h3 id="mtitle"></h3><button class="btn small ghost" id="mcopy" type="button">Copy text</button><button class="btn small" id="mclose" type="button">Close</button></div><div class="mbody" id="mbody"></div></div>
+</div>
+
+<div class="foot">Packetscope reads pcap and pcapng files (Ethernet, Linux cooked, raw IP, loopback) and decodes ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, HTTP, TLS, FTP, SMTP, POP3, IMAP, Telnet and DHCP. The demo capture is synthetic: its addresses and passwords are made up.</div>
+
+<script>/* Packetscope core: capture parsing, protocol dissection, filtering and
+   analysis. Pure functions, no DOM, so it runs in the browser and in Node. */
+const Core = (() => {
+  'use strict';
+  const hex2 = b => b.toString(16).padStart(2, '0');
+  const u16 = (d, o) => { if (o + 2 > d.length) throw new RangeError('short'); return (d[o] << 8) | d[o + 1]; };
+  const u32 = (d, o) => { if (o + 4 > d.length) throw new RangeError('short'); return ((d[o] << 24) >>> 0) + (d[o + 1] << 16) + (d[o + 2] << 8) + d[o + 3]; };
+  const macStr = (d, o) => { if (o + 6 > d.length) throw new RangeError('short'); return Array.from(d.subarray(o, o + 6), hex2).join(':'); };
+  const ip4Str = (d, o) => { if (o + 4 > d.length) throw new RangeError('short'); return d[o] + '.' + d[o + 1] + '.' + d[o + 2] + '.' + d[o + 3]; };
+  function ip6Str(d, o) {
+    if (o + 16 > d.length) throw new RangeError('short');
+    const g = [];
+    for (let i = 0; i < 8; i++) g.push(((d[o + 2 * i] << 8) | d[o + 2 * i + 1]).toString(16));
+    let bs = -1, bl = 0;
+    for (let i = 0; i < 8;) {
+      if (g[i] === '0') { let j = i; while (j < 8 && g[j] === '0') j++; if (j - i > bl && j - i > 1) { bs = i; bl = j - i; } i = j; } else i++;
+    }
+    return bs < 0 ? g.join(':') : g.slice(0, bs).join(':') + '::' + g.slice(bs + bl).join(':');
+  }
+  const latin1 = (d, o, n) => { let s = ''; const e = Math.min(d.length, o + n); for (let i = o; i < e; i++) s += String.fromCharCode(d[i]); return s; };
+  const printable = s => s.replace(/[^\x20-\x7e\t]/g, '.');
+  const b64dec = s => { try { return atob(s.trim()); } catch (e) { return null; } };
+
+  const LINK = { 0: 'Null/Loopback', 1: 'Ethernet', 12: 'Raw IP', 14: 'Raw IP', 101: 'Raw IP', 108: 'OpenBSD loopback', 113: 'Linux cooked (SLL)', 228: 'Raw IPv4', 229: 'Raw IPv6', 276: 'Linux cooked v2 (SLL2)' };
+  const ETYPES = { 0x0800: 'IPv4', 0x0806: 'ARP', 0x86dd: 'IPv6', 0x8100: '802.1Q VLAN', 0x88a8: '802.1ad', 0x88cc: 'LLDP', 0x8863: 'PPPoE discovery', 0x8864: 'PPPoE session', 0x888e: '802.1X (EAPOL)' };
+  const IPPROTO = { 1: 'ICMP', 2: 'IGMP', 6: 'TCP', 17: 'UDP', 41: 'IPv6-in-IPv4', 47: 'GRE', 50: 'ESP', 58: 'ICMPv6', 89: 'OSPF', 132: 'SCTP' };
+  const PORTS = { 20: 'FTP data', 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 67: 'DHCP', 68: 'DHCP', 80: 'HTTP', 110: 'POP3', 123: 'NTP', 137: 'NetBIOS', 143: 'IMAP', 161: 'SNMP', 443: 'HTTPS', 445: 'SMB', 465: 'SMTPS', 554: 'RTSP', 587: 'SMTP submission', 993: 'IMAPS', 995: 'POP3S', 1900: 'SSDP', 3306: 'MySQL', 3389: 'Remote Desktop', 5353: 'mDNS', 5432: 'PostgreSQL', 5900: 'VNC', 8080: 'HTTP (alt)', 8443: 'HTTPS (alt)' };
+  const portName = p => PORTS[p] ? `${p} (${PORTS[p]})` : String(p);
+  const DNSTYPE = { 1: 'A', 2: 'NS', 5: 'CNAME', 6: 'SOA', 12: 'PTR', 15: 'MX', 16: 'TXT', 28: 'AAAA', 33: 'SRV', 65: 'HTTPS', 255: 'ANY' };
+  const ICMP = { 0: 'Echo (ping) reply', 3: 'Destination unreachable', 5: 'Redirect', 8: 'Echo (ping) request', 11: 'Time exceeded' };
+  const ICMP6 = { 1: 'Destination unreachable', 3: 'Time exceeded', 128: 'Echo (ping) request', 129: 'Echo (ping) reply', 133: 'Router Solicitation', 134: 'Router Advertisement', 135: 'Neighbor Solicitation', 136: 'Neighbor Advertisement' };
+  const TCPF = ['FIN', 'SYN', 'RST', 'PSH', 'ACK', 'URG', 'ECE', 'CWR'];
+
+  /* ---------- capture files ---------- */
+  function parseCapture(ab) {
+    const d = new Uint8Array(ab), dv = new DataView(ab);
+    if (d.length < 24) throw new Error('This file is too small to be a capture.');
+    const m = dv.getUint32(0, true);
+    if (m === 0x0A0D0D0A) return parsePcapng(d, dv);
+    let le, nano;
+    if (m === 0xa1b2c3d4) { le = true; nano = false; }
+    else if (m === 0xd4c3b2a1) { le = false; nano = false; }
+    else if (m === 0xa1b23c4d) { le = true; nano = true; }
+    else if (m === 0x4d3cb2a1) { le = false; nano = true; }
+    else throw new Error('This is not a pcap or pcapng file. Save captures from Wireshark or tcpdump in one of those formats.');
+    const link = dv.getUint32(20, le) & 0x0fffffff;
+    const out = []; let o = 24, trunc = false;
+    while (o + 16 <= d.length) {
+      const s = dv.getUint32(o, le), f = dv.getUint32(o + 4, le), cl = dv.getUint32(o + 8, le), ol = dv.getUint32(o + 12, le);
+      if (cl > 0x1000000 || o + 16 + cl > d.length) { trunc = true; break; }
+      o += 16;
+      out.push({ ts: s + f / (nano ? 1e9 : 1e6), len: ol, data: d.subarray(o, o + cl), link });
+      o += cl;
+    }
+    if (o < d.length) trunc = true;
+    return { format: nano ? 'pcap (nanosecond)' : 'pcap', packets: out, truncated: trunc };
+  }
+  function parsePcapng(d, dv) {
+    const out = [], ifs = []; let o = 0, le = true, trunc = false;
+    while (o + 12 <= d.length) {
+      const type = dv.getUint32(o, le);
+      if (type === 0x0A0D0D0A) {
+        if (dv.getUint32(o + 8, true) === 0x1A2B3C4D) le = true;
+        else if (dv.getUint32(o + 8, false) === 0x1A2B3C4D) le = false;
+        else throw new Error('Damaged pcapng section header.');
+        ifs.length = 0;
+      }
+      const len = dv.getUint32(o + 4, le);
+      if (len < 12 || o + len > d.length) { trunc = true; break; }
+      if (type === 1) {
+        const link = dv.getUint16(o + 8, le); let res = 1e6, p = o + 16; const end = o + len - 4;
+        while (p + 4 <= end) {
+          const code = dv.getUint16(p, le), ol = dv.getUint16(p + 2, le);
+          if (code === 0) break;
+          if (code === 9 && ol >= 1) { const v = d[p + 4]; res = v & 0x80 ? 2 ** (v & 0x7f) : 10 ** v; }
+          p += 4 + ((ol + 3) & ~3);
+        }
+        ifs.push({ link, res });
+      } else if (type === 6) {
+        const id = dv.getUint32(o + 8, le), hi = dv.getUint32(o + 12, le), lo = dv.getUint32(o + 16, le);
+        const cl = Math.min(dv.getUint32(o + 20, le), len - 32), ol = dv.getUint32(o + 24, le);
+        const itf = ifs[id] || { link: 1, res: 1e6 };
+        out.push({ ts: (hi * 4294967296 + lo) / itf.res, len: ol, data: d.subarray(o + 28, o + 28 + cl), link: itf.link });
+      } else if (type === 3) {
+        const ol = dv.getUint32(o + 8, le), itf = ifs[0] || { link: 1 };
+        out.push({ ts: 0, len: ol, data: d.subarray(o + 12, o + 12 + Math.min(ol, len - 16)), link: itf.link });
+      }
+      o += len;
+    }
+    return { format: 'pcapng', packets: out, truncated: trunc };
+  }
+
+  /* ---------- dissection ---------- */
+  const F = (label, value, off, len, kids) => ({ label, value: value == null ? '' : String(value), off, len, kids });
+  function put(p, k, v) { (p.f[k] || (p.f[k] = [])).push(v); }
+
+  function dissect(r, i) {
+    const d = r.data;
+    const p = { no: i + 1, ts: r.ts, len: r.len, data: d, layers: [], protos: new Set(['frame']), src: '', dst: '', proto: '', info: '', f: {}, creds: [] };
+    put(p, 'frame.number', p.no); put(p, 'frame.len', r.len);
+    p.layers.push({ name: 'Frame', title: `Frame ${p.no}: ${r.len} bytes on wire, ${d.length} bytes captured`, off: 0, len: d.length,
+      fields: [F('Arrival time', r.ts ? new Date(r.ts * 1000).toISOString().replace('T', ' ').replace('Z', ' UTC') : 'unknown', 0, 0),
+        F('Frame length', r.len + ' bytes', 0, 0), F('Captured length', d.length + ' bytes', 0, 0), F('Link type', LINK[r.link] || r.link, 0, 0)] });
+    try {
+      switch (r.link) {
+        case 1: ethernet(p, d, 0); break;
+        case 0: case 108: {
+          const fam = d[0] === 0 ? d[3] : d[0];
+          p.layers.push({ name: 'Loopback', title: 'Null/Loopback', off: 0, len: 4, fields: [F('Family', fam, 0, 4)] });
+          if (fam === 2) ipv4(p, d, 4); else if (fam === 24 || fam === 28 || fam === 30) ipv6(p, d, 4);
+          break;
+        }
+        case 12: case 14: case 101: case 228: case 229: (d[0] >> 4) === 6 ? ipv6(p, d, 0) : ipv4(p, d, 0); break;
+        case 113: {
+          const t = u16(d, 14);
+          p.layers.push({ name: 'SLL', title: 'Linux cooked capture', off: 0, len: 16, fields: [F('Protocol', ETYPES[t] || '0x' + t.toString(16), 14, 2)] });
+          l3(p, d, 16, t); break;
+        }
+        case 276: {
+          const t = u16(d, 0);
+          p.layers.push({ name: 'SLL2', title: 'Linux cooked capture v2', off: 0, len: 20, fields: [F('Protocol', ETYPES[t] || '0x' + t.toString(16), 0, 2)] });
+          l3(p, d, 20, t); break;
+        }
+        default: p.proto = 'Unknown'; p.info = `Link type ${r.link} is not supported yet`;
+      }
+    } catch (e) {
+      p.malformed = true;
+      p.layers.push({ name: 'Malformed', title: 'Malformed or truncated packet', off: 0, len: 0, fields: [] });
+      if (!p.info) p.info = 'Malformed packet';
+    }
+    if (!p.proto) p.proto = 'Frame';
+    return p;
+  }
+
+  function l3(p, d, o, t) {
+    if (t === 0x0800) return ipv4(p, d, o);
+    if (t === 0x86dd) return ipv6(p, d, o);
+    if (t === 0x0806) return arp(p, d, o);
+    if (t === 0x8100 || t === 0x88a8) return vlan(p, d, o, t);
+    p.proto = ETYPES[t] || 'Ethertype 0x' + t.toString(16).padStart(4, '0');
+    p.info = p.info || `${p.proto} frame`;
+  }
+
+  function ethernet(p, d, o) {
+    const dst = macStr(d, o), src = macStr(d, o + 6), t = u16(d, o + 12);
+    p.layers.push({ name: 'Ethernet', title: `Ethernet II, Src: ${src}, Dst: ${dst}`, off: o, len: 14,
+      fields: [F('Destination', dst + (dst === 'ff:ff:ff:ff:ff:ff' ? ' (broadcast)' : ''), o, 6), F('Source', src, o + 6, 6), F('Type', `${ETYPES[t] || 'Unknown'} (0x${t.toString(16).padStart(4, '0')})`, o + 12, 2)] });
+    p.protos.add('eth'); put(p, 'eth.src', src); put(p, 'eth.dst', dst); put(p, 'eth.addr', src); put(p, 'eth.addr', dst);
+    p.src = src; p.dst = dst; p.proto = 'Ethernet'; p.mac = { src, dst };
+    l3(p, d, o + 14, t);
+  }
+  function vlan(p, d, o) {
+    const tci = u16(d, o), t = u16(d, o + 2);
+    p.layers.push({ name: '802.1Q', title: `802.1Q Virtual LAN, ID: ${tci & 0xfff}`, off: o, len: 4,
+      fields: [F('Priority', tci >> 13, o, 2), F('VLAN ID', tci & 0xfff, o, 2), F('Type', ETYPES[t] || '0x' + t.toString(16), o + 2, 2)] });
+    p.protos.add('vlan'); put(p, 'vlan.id', tci & 0xfff);
+    l3(p, d, o + 4, t);
+  }
+  function arp(p, d, o) {
+    const op = u16(d, o + 6);
+    if (d[o + 4] !== 6 || d[o + 5] !== 4) { p.proto = 'ARP'; p.info = 'ARP (non-Ethernet/IPv4)'; return; }
+    const sm = macStr(d, o + 8), si = ip4Str(d, o + 14), tm = macStr(d, o + 18), ti = ip4Str(d, o + 24);
+    p.layers.push({ name: 'ARP', title: `Address Resolution Protocol (${op === 1 ? 'request' : op === 2 ? 'reply' : 'op ' + op})`, off: o, len: 28,
+      fields: [F('Opcode', op === 1 ? 'request (1)' : op === 2 ? 'reply (2)' : op, o + 6, 2), F('Sender MAC', sm, o + 8, 6), F('Sender IP', si, o + 14, 4), F('Target MAC', tm, o + 18, 6), F('Target IP', ti, o + 24, 4)] });
+    p.protos.add('arp'); p.arp = { op, sm, si, tm, ti };
+    put(p, 'arp.src.ip', si); put(p, 'arp.dst.ip', ti); put(p, 'arp.opcode', op);
+    p.proto = 'ARP';
+    p.info = op === 1 ? (si === ti ? `Gratuitous ARP for ${si} (Request)` : `Who has ${ti}? Tell ${si}`) : op === 2 ? `${si} is at ${sm}` : `ARP opcode ${op}`;
+  }
+  function ipv4(p, d, o) {
+    const ihl = (d[o] & 15) * 4, tl = u16(d, o + 2), id = u16(d, o + 4), ff = u16(d, o + 6), ttl = d[o + 8], pr = d[o + 9], ck = u16(d, o + 10);
+    const src = ip4Str(d, o + 12), dst = ip4Str(d, o + 16);
+    if (ihl < 20) throw new Error('bad ihl');
+    const end = tl >= ihl ? Math.min(d.length, o + tl) : d.length;
+    const fo = (ff & 0x1fff) * 8, flags = [ff & 0x4000 ? "Don't fragment" : '', ff & 0x2000 ? 'More fragments' : ''].filter(Boolean).join(', ') || 'none';
+    p.layers.push({ name: 'IPv4', title: `Internet Protocol Version 4, Src: ${src}, Dst: ${dst}`, off: o, len: ihl,
+      fields: [F('Version', 4, o, 1), F('Header length', ihl + ' bytes', o, 1), F('Differentiated services', '0x' + hex2(d[o + 1]), o + 1, 1), F('Total length', tl, o + 2, 2),
+        F('Identification', '0x' + id.toString(16).padStart(4, '0') + ` (${id})`, o + 4, 2), F('Flags', flags, o + 6, 2), F('Fragment offset', fo, o + 6, 2),
+        F('Time to live', ttl, o + 8, 1), F('Protocol', `${IPPROTO[pr] || 'Unknown'} (${pr})`, o + 9, 1), F('Header checksum', '0x' + ck.toString(16).padStart(4, '0'), o + 10, 2),
+        F('Source address', src, o + 12, 4), F('Destination address', dst, o + 16, 4)] });
+    p.protos.add('ip'); p.ip = { v: 4, src, dst, ttl, pr };
+    put(p, 'ip.src', src); put(p, 'ip.dst', dst); put(p, 'ip.addr', src); put(p, 'ip.addr', dst); put(p, 'ip.ttl', ttl); put(p, 'ip.proto', pr);
+    p.src = src; p.dst = dst; p.proto = 'IPv4';
+    if (fo > 0) { p.info = `Fragmented IP packet (protocol ${IPPROTO[pr] || pr}, offset ${fo})`; return; }
+    l4(p, d, o + ihl, end, pr);
+  }
+  function ipv6(p, d, o) {
+    const plen = u16(d, o + 4); let nh = d[o + 6]; const hl = d[o + 7];
+    const src = ip6Str(d, o + 8), dst = ip6Str(d, o + 24);
+    const end = Math.min(d.length, o + 40 + plen);
+    p.layers.push({ name: 'IPv6', title: `Internet Protocol Version 6, Src: ${src}, Dst: ${dst}`, off: o, len: 40,
+      fields: [F('Version', 6, o, 1), F('Payload length', plen, o + 4, 2), F('Next header', `${IPPROTO[nh] || nh} (${nh})`, o + 6, 1), F('Hop limit', hl, o + 7, 1), F('Source address', src, o + 8, 16), F('Destination address', dst, o + 24, 16)] });
+    p.protos.add('ipv6'); p.ip = { v: 6, src, dst, ttl: hl, pr: nh };
+    put(p, 'ipv6.src', src); put(p, 'ipv6.dst', dst); put(p, 'ipv6.addr', src); put(p, 'ipv6.addr', dst); put(p, 'ip.addr', src); put(p, 'ip.addr', dst);
+    p.src = src; p.dst = dst; p.proto = 'IPv6';
+    let q = o + 40, guard = 0;
+    while ([0, 43, 60, 51].includes(nh) && guard++ < 8) { const n = d[q]; q += nh === 51 ? (d[q + 1] + 2) * 4 : (d[q + 1] + 1) * 8; nh = n; }
+    if (nh === 44) { p.info = 'IPv6 fragment'; return; }
+    p.ip.pr = nh;
+    l4(p, d, q, end, nh);
+  }
+  function l4(p, d, o, end, pr) {
+    if (pr === 6) return tcp(p, d, o, end);
+    if (pr === 17) return udp(p, d, o, end);
+    if (pr === 1) return icmp(p, d, o, end, false);
+    if (pr === 58) return icmp(p, d, o, end, true);
+    p.proto = IPPROTO[pr] || 'IP proto ' + pr; p.protos.add(p.proto.toLowerCase());
+    p.info = `${p.proto} packet`;
+  }
+  function tcp(p, d, o, end) {
+    const sp = u16(d, o), dp = u16(d, o + 2), seq = u32(d, o + 4), ack = u32(d, o + 8), hl = (d[o + 12] >> 4) * 4, fl = d[o + 13], win = u16(d, o + 14);
+    if (hl < 20) throw new Error('bad tcp');
+    const pl = d.subarray(Math.min(o + hl, end), end);
+    const fs = TCPF.filter((_, b) => fl & (1 << b));
+    p.layers.push({ name: 'TCP', title: `Transmission Control Protocol, Src Port: ${sp}, Dst Port: ${dp}, Len: ${pl.length}`, off: o, len: hl,
+      fields: [F('Source port', portName(sp), o, 2), F('Destination port', portName(dp), o + 2, 2), F('Sequence number (raw)', seq, o + 4, 4), F('Acknowledgment number (raw)', ack, o + 8, 4),
+        F('Header length', hl + ' bytes', o + 12, 1), F('Flags', fs.join(', ') || 'none', o + 13, 1, TCPF.map((n, b) => F(n, fl & (1 << b) ? 'Set' : 'Not set', o + 13, 1))),
+        F('Window', win, o + 14, 2), F('Checksum', '0x' + u16(d, o + 16).toString(16).padStart(4, '0'), o + 16, 2), F('Payload', pl.length + ' bytes', o + hl, pl.length)] });
+    p.protos.add('tcp'); p.tcp = { sp, dp, seq, ack, fl, fs, win, plen: pl.length, payOff: o + hl, pl };
+    put(p, 'tcp.srcport', sp); put(p, 'tcp.dstport', dp); put(p, 'tcp.port', sp); put(p, 'tcp.port', dp); put(p, 'port', sp); put(p, 'port', dp); put(p, 'tcp.len', pl.length);
+    TCPF.forEach((n, b) => put(p, 'tcp.flags.' + n.toLowerCase(), fl & (1 << b) ? 1 : 0));
+    p.proto = 'TCP';
+    p.info = `${sp} → ${dp} [${fs.join(', ')}] Seq=${seq} Ack=${ack} Win=${win} Len=${pl.length}`;
+    if (pl.length) app(p, d, o + hl, pl, sp, dp, 'tcp');
+  }
+  function udp(p, d, o, end) {
+    const sp = u16(d, o), dp = u16(d, o + 2), ul = u16(d, o + 4);
+    const pe = ul >= 8 ? Math.min(end, o + ul) : end; const pl = d.subarray(o + 8, pe);
+    p.layers.push({ name: 'UDP', title: `User Datagram Protocol, Src Port: ${sp}, Dst Port: ${dp}`, off: o, len: 8,
+      fields: [F('Source port', portName(sp), o, 2), F('Destination port', portName(dp), o + 2, 2), F('Length', ul, o + 4, 2), F('Checksum', '0x' + u16(d, o + 6).toString(16).padStart(4, '0'), o + 6, 2), F('Payload', pl.length + ' bytes', o + 8, pl.length)] });
+    p.protos.add('udp'); p.udp = { sp, dp, plen: pl.length, payOff: o + 8, pl };
+    put(p, 'udp.srcport', sp); put(p, 'udp.dstport', dp); put(p, 'udp.port', sp); put(p, 'udp.port', dp); put(p, 'port', sp); put(p, 'port', dp);
+    p.proto = 'UDP'; p.info = `${sp} → ${dp} Len=${pl.length}`;
+    if (pl.length) app(p, d, o + 8, pl, sp, dp, 'udp');
+  }
+  function icmp(p, d, o, end, v6) {
+    const t = d[o], c = d[o + 1], names = v6 ? ICMP6 : ICMP, nm = names[t] || `Type ${t}`;
+    const fields = [F('Type', `${t} (${nm})`, o, 1), F('Code', c, o + 1, 1), F('Checksum', '0x' + u16(d, o + 2).toString(16).padStart(4, '0'), o + 2, 2)];
+    let info = nm;
+    if ((!v6 && (t === 0 || t === 8)) || (v6 && (t === 128 || t === 129))) {
+      const id = u16(d, o + 4), sq = u16(d, o + 6);
+      fields.push(F('Identifier', '0x' + id.toString(16).padStart(4, '0'), o + 4, 2), F('Sequence', sq, o + 6, 2));
+      info += ` id=0x${id.toString(16).padStart(4, '0')}, seq=${sq}`;
+    } else if (v6 && (t === 135 || t === 136) && end - o >= 24) {
+      const tg = ip6Str(d, o + 8); fields.push(F('Target address', tg, o + 8, 16)); info += ` for ${tg}`;
+    }
+    const name = v6 ? 'ICMPv6' : 'ICMP';
+    p.layers.push({ name, title: v6 ? 'Internet Control Message Protocol v6' : 'Internet Control Message Protocol', off: o, len: end - o, fields });
+    p.protos.add(name.toLowerCase()); p.icmp = { t, c, v6 }; put(p, name.toLowerCase() + '.type', t);
+    p.proto = name; p.info = info;
+  }
+
+  /* ---------- application layer ---------- */
+  function app(p, d, off, pl, sp, dp, tr) {
+    const has = x => sp === x || dp === x;
+    try {
+      if (tr === 'udp' && (has(53) || has(5353) || has(5355))) return dns(p, d, off, pl.length, has(5353) ? 'MDNS' : has(5355) ? 'LLMNR' : 'DNS');
+      if (tr === 'tcp' && has(53) && pl.length > 14) return dns(p, d, off + 2, pl.length - 2, 'DNS');
+      if (tr === 'udp' && (has(67) || has(68))) return dhcp(p, d, off, pl);
+      if (tr === 'udp' && has(123)) return label(p, 'NTP', 'Network Time Protocol', off, pl, `NTP ${['', '', '', 'client', 'server'][pl[0] & 7] || 'message'}`);
+      if (tr === 'udp' && has(443)) return label(p, 'QUIC', 'QUIC (encrypted HTTP/3 transport)', off, pl, 'QUIC encrypted payload');
+      if (tr === 'udp' && has(1900)) return text(p, d, off, pl, 'SSDP');
+      if (tr === 'udp' && has(137)) return label(p, 'NBNS', 'NetBIOS Name Service', off, pl, 'NetBIOS name query/response');
+      if (tr === 'tcp') {
+        if ([20, 21, 22, 23].indexOf(pl[0]) >= 0 && pl[1] === 3 && pl.length >= 5) return tls(p, d, off, pl);
+        if (looksHttp(pl)) return http(p, d, off, pl);
+        if (has(21)) return text(p, d, off, pl, 'FTP');
+        if (has(23)) return telnet(p, d, off, pl);
+        if (has(25) || has(587)) return text(p, d, off, pl, 'SMTP');
+        if (has(110)) return text(p, d, off, pl, 'POP');
+        if (has(143)) return text(p, d, off, pl, 'IMAP');
+        if (has(22) && latin1(pl, 0, 4) === 'SSH-') return text(p, d, off, pl, 'SSH');
+        if (has(22)) return label(p, 'SSH', 'Secure Shell (encrypted)', off, pl, 'Encrypted SSH packet');
+      }
+    } catch (e) { /* leave it as raw transport payload */ }
+  }
+  function label(p, name, title, off, pl, info) {
+    p.layers.push({ name, title, off, len: pl.length, fields: [F('Payload', pl.length + ' bytes', off, pl.length)] });
+    p.protos.add(name.toLowerCase()); p.proto = name; p.info = info;
+  }
+  function looksHttp(pl) { const s = latin1(pl, 0, 8); return /^(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|CONNECT|TRACE) /.test(s) || s.startsWith('HTTP/1.'); }
+  function lineFields(d, off, pl, max) {
+    const s = latin1(pl, 0, pl.length), fields = []; let pos = 0, n = 0;
+    while (pos < s.length && n < (max || 60)) {
+      let e = s.indexOf('\n', pos); if (e < 0) e = s.length - 1;
+      const line = s.slice(pos, e + 1).replace(/\r?\n$/, '');
+      fields.push(F(printable(line).slice(0, 200) || '(blank line)', '', off + pos, e + 1 - pos)); pos = e + 1; n++;
+    }
+    return { s, fields };
+  }
+  function http(p, d, off, pl) {
+    const s = latin1(pl, 0, pl.length), he = s.indexOf('\r\n\r\n');
+    const head = he >= 0 ? s.slice(0, he) : s, body = he >= 0 ? s.slice(he + 4) : '';
+    const lines = head.split('\r\n'), first = lines[0], hdr = {};
+    const fields = []; let pos = 0;
+    lines.forEach((ln, k) => {
+      fields.push(F(printable(ln), '', off + pos, ln.length + 2)); pos += ln.length + 2;
+      if (k) { const c = ln.indexOf(':'); if (c > 0) hdr[ln.slice(0, c).trim().toLowerCase()] = ln.slice(c + 1).trim(); }
+    });
+    if (body) fields.push(F('Body', `${body.length} bytes: ${printable(body.slice(0, 120))}`, off + he + 4, body.length));
+    p.layers.push({ name: 'HTTP', title: 'Hypertext Transfer Protocol', off, len: pl.length, fields });
+    p.protos.add('http'); p.proto = 'HTTP';
+    const h = p.http = { hdr, body, first };
+    const rq = first.match(/^([A-Z]+) (\S+) HTTP\/[\d.]+/), rs = first.match(/^HTTP\/[\d.]+ (\d{3}) ?(.*)/);
+    if (rq) { h.method = rq[1]; h.uri = rq[2]; put(p, 'http.request.method', h.method); put(p, 'http.request.uri', h.uri); put(p, 'http.request', 1); }
+    if (rs) { h.status = +rs[1]; put(p, 'http.response.code', h.status); put(p, 'http.response', 1); }
+    if (hdr.host) put(p, 'http.host', hdr.host);
+    if (hdr['user-agent']) put(p, 'http.user_agent', hdr['user-agent']);
+    p.info = printable(first);
+    const a = hdr.authorization;
+    if (a && /^basic /i.test(a)) {
+      const dec = b64dec(a.slice(6)); if (dec) { const c = dec.indexOf(':'); p.creds.push({ proto: 'HTTP Basic auth', host: hdr.host || p.dst, user: dec.slice(0, c), secret: dec.slice(c + 1) }); }
+    }
+    if (rq && body && /(^|&)(pass|passwd|password|pwd|pin)=/i.test(body)) {
+      const q = {}; body.split('&').forEach(kv => { const [k, v = ''] = kv.split('='); try { q[decodeURIComponent(k).toLowerCase()] = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (e) { q[k.toLowerCase()] = v; } });
+      const user = q.username || q.user || q.email || q.login || q.uname || '';
+      const secret = q.password || q.pass || q.passwd || q.pwd || q.pin || '';
+      p.creds.push({ proto: 'HTTP login form', host: hdr.host || p.dst, user, secret, where: h.uri });
+    }
+  }
+  function text(p, d, off, pl, name) {
+    const { s, fields } = lineFields(d, off, pl);
+    const titles = { FTP: 'File Transfer Protocol', SMTP: 'Simple Mail Transfer Protocol', POP: 'Post Office Protocol', IMAP: 'Internet Message Access Protocol', SSDP: 'Simple Service Discovery Protocol', SSH: 'Secure Shell' };
+    p.layers.push({ name, title: titles[name] || name, off, len: pl.length, fields });
+    p.protos.add(name.toLowerCase()); p.proto = name;
+    const first = printable(s.split(/\r?\n/)[0] || '').trim();
+    p.info = (name === 'FTP' || name === 'SMTP' || name === 'POP' ? (/^\d{3}/.test(first) || /^[+-]/.test(first) ? 'Response: ' : 'Request: ') : '') + first.slice(0, 120);
+    const host = p.dst;
+    for (const ln of s.split(/\r?\n/)) {
+      let m;
+      if ((name === 'FTP' || name === 'POP') && (m = ln.match(/^USER (.+)/i))) p.creds.push({ proto: name === 'FTP' ? 'FTP' : 'POP3', host, user: m[1].trim(), part: 'user' });
+      if ((name === 'FTP' || name === 'POP') && (m = ln.match(/^PASS (.+)/i))) p.creds.push({ proto: name === 'FTP' ? 'FTP' : 'POP3', host, secret: m[1].trim(), part: 'pass' });
+      if (name === 'IMAP' && (m = ln.match(/^\S+ LOGIN (\S+) (\S+)/i))) p.creds.push({ proto: 'IMAP', host, user: m[1].replace(/"/g, ''), secret: m[2].replace(/"/g, '') });
+      if (name === 'SMTP' && (m = ln.match(/^AUTH PLAIN (\S+)/i))) { const dec = b64dec(m[1]); if (dec) { const parts = dec.split('\0'); p.creds.push({ proto: 'SMTP AUTH', host, user: parts[1] || '', secret: parts[2] || '' }); } }
+    }
+  }
+  function telnet(p, d, off, pl) {
+    const s = printable(latin1(pl, 0, pl.length).replace(/\xff[\xfb-\xfe]./g, ''));
+    p.layers.push({ name: 'TELNET', title: 'Telnet (unencrypted remote terminal)', off, len: pl.length, fields: [F('Data', s.slice(0, 200), off, pl.length)] });
+    p.protos.add('telnet'); p.proto = 'TELNET'; p.info = 'Telnet data: ' + s.trim().slice(0, 80);
+  }
+  function tls(p, d, off, pl) {
+    let o = 0; const recs = [], fields = []; let sni = '', alpn = [];
+    const CT = { 20: 'Change Cipher Spec', 21: 'Alert', 22: 'Handshake', 23: 'Application Data' };
+    const HS = { 1: 'Client Hello', 2: 'Server Hello', 4: 'New Session Ticket', 8: 'Encrypted Extensions', 11: 'Certificate', 12: 'Server Key Exchange', 13: 'Certificate Request', 14: 'Server Hello Done', 15: 'Certificate Verify', 16: 'Client Key Exchange', 20: 'Finished' };
+    const VER = { 0x0300: 'SSL 3.0', 0x0301: 'TLS 1.0', 0x0302: 'TLS 1.1', 0x0303: 'TLS 1.2', 0x0304: 'TLS 1.3' };
+    while (o + 5 <= pl.length && recs.length < 16) {
+      const ct = pl[o], ver = u16(pl, o + 1), len = u16(pl, o + 3), body = pl.subarray(o + 5, Math.min(pl.length, o + 5 + len));
+      let desc = CT[ct] || 'Record ' + ct;
+      if (ct === 22 && body.length >= 4) {
+        const ht = body[0];
+        desc = HS[ht] && len >= 4 && (body[1] << 16 | body[2] << 8 | body[3]) <= len - 4 ? HS[ht] : 'Encrypted Handshake Message';
+        if (ht === 1 && desc === 'Client Hello') { const x = helloExt(body); sni = x.sni; alpn = x.alpn; }
+      }
+      const kids = [F('Content type', `${CT[ct] || ct} (${ct})`, off + o, 1), F('Version', VER[ver] || '0x' + ver.toString(16), off + o + 1, 2), F('Length', len, off + o + 3, 2)];
+      if (sni && desc === 'Client Hello') kids.push(F('Server Name (SNI)', sni, off + o + 5, body.length));
+      if (alpn.length && desc === 'Client Hello') kids.push(F('ALPN', alpn.join(', '), off + o + 5, body.length));
+      fields.push(F(`TLS record: ${desc}`, '', off + o, 5 + len, kids));
+      recs.push(desc); o += 5 + len;
+      if (!len) break;
+    }
+    p.layers.push({ name: 'TLS', title: 'Transport Layer Security', off, len: pl.length, fields });
+    p.protos.add('tls'); p.proto = 'TLS'; p.tls = { sni, alpn, recs };
+    if (sni) put(p, 'tls.sni', sni);
+    if (recs.includes('Client Hello')) put(p, 'tls.handshake.client_hello', 1);
+    p.info = [...new Set(recs)].join(', ') + (sni ? ` (SNI: ${sni})` : '');
+  }
+  function helloExt(b) {
+    const r = { sni: '', alpn: [] };
+    try {
+      let o = 38; o += 1 + b[o]; o += 2 + u16(b, o); o += 1 + b[o];
+      const end = Math.min(b.length, o + 2 + u16(b, o)); o += 2;
+      while (o + 4 <= end) {
+        const t = u16(b, o), l = u16(b, o + 2), v = o + 4;
+        if (t === 0 && l > 5) r.sni = latin1(b, v + 5, u16(b, v + 3));
+        if (t === 16 && l > 2) { let q = v + 2; while (q < v + l) { const n = b[q]; r.alpn.push(latin1(b, q + 1, n)); q += 1 + n; } }
+        o = v + l;
+      }
+    } catch (e) { /* partial hello */ }
+    return r;
+  }
+  function readName(m, o) {
+    const parts = []; let jumped = false, ret = o, guard = 0;
+    while (guard++ < 128) {
+      if (o >= m.length) throw new RangeError('name');
+      const l = m[o];
+      if (l === 0) { o++; break; }
+      if ((l & 0xc0) === 0xc0) { if (!jumped) ret = o + 2; jumped = true; o = ((l & 0x3f) << 8) | m[o + 1]; continue; }
+      parts.push(latin1(m, o + 1, l)); o += 1 + l;
+    }
+    return [parts.join('.') || '<Root>', jumped ? ret : o];
+  }
+  function dns(p, d, off, len, name) {
+    const m = d.subarray(off, off + len); if (m.length < 12) return;
+    const id = u16(m, 0), fl = u16(m, 2), qd = u16(m, 4), an = u16(m, 6), ns = u16(m, 8), ar = u16(m, 10);
+    const qr = fl >> 15, rc = fl & 15, idh = '0x' + id.toString(16).padStart(4, '0');
+    const RC = { 0: 'No error', 1: 'Format error', 2: 'Server failure', 3: 'No such name', 5: 'Refused' };
+    const fields = [F('Transaction ID', idh, off, 2), F('Flags', `${qr ? 'Response' : 'Query'}${qr ? ', ' + (RC[rc] || 'rcode ' + rc) : ''}`, off + 2, 2), F('Questions', qd, off + 4, 2), F('Answers', an, off + 6, 2)];
+    let o = 12; const qs = [], ans = [];
+    for (let k = 0; k < Math.min(qd, 16); k++) {
+      const [nm, no] = readName(m, o), qt = u16(m, no); qs.push({ name: nm, type: DNSTYPE[qt] || qt });
+      fields.push(F(`Query: ${nm}`, `type ${DNSTYPE[qt] || qt}`, off + o, no + 4 - o)); o = no + 4;
+    }
+    for (let k = 0; k < Math.min(an + ns + ar, 40); k++) {
+      const [nm, no] = readName(m, o), t = u16(m, no), ttl = u32(m, no + 4), rl = u16(m, no + 8), rd = no + 10;
+      let val;
+      if (t === 1 && rl === 4) val = ip4Str(m, rd);
+      else if (t === 28 && rl === 16) val = ip6Str(m, rd);
+      else if (t === 5 || t === 2 || t === 12) val = readName(m, rd)[0];
+      else if (t === 15) val = readName(m, rd + 2)[0];
+      else if (t === 16) { const out = []; let q = rd; while (q < rd + rl) { out.push(latin1(m, q + 1, m[q])); q += 1 + m[q]; } val = '"' + printable(out.join('')) + '"'; }
+      else val = rl + ' bytes';
+      const sec = k < an ? 'Answer' : k < an + ns ? 'Authority' : 'Additional';
+      if (k < an) ans.push({ name: nm, type: DNSTYPE[t] || t, val });
+      fields.push(F(`${sec}: ${nm}`, `${DNSTYPE[t] || t} ${val} (TTL ${ttl}s)`, off + o, rd + rl - o)); o = rd + rl;
+    }
+    p.layers.push({ name, title: name === 'DNS' ? 'Domain Name System' : name === 'MDNS' ? 'Multicast DNS' : 'Link-local Multicast Name Resolution', off, len, fields });
+    p.protos.add('dns'); p.protos.add(name.toLowerCase()); p.proto = name;
+    p.dns = { id, qr, rc, qs, ans };
+    qs.forEach(q => { put(p, 'dns.qry.name', q.name); put(p, 'dns.qry.type', q.type); });
+    ans.forEach(a => { if (a.type === 'A' || a.type === 'AAAA') put(p, 'dns.a', a.val); });
+    put(p, 'dns.flags.response', qr);
+    const qtxt = qs.map(q => `${q.type} ${q.name}`).join(', ');
+    p.info = qr ? `Standard query response ${idh} ${rc ? (RC[rc] || 'error') + ' ' : ''}${qtxt}${ans.length ? ' → ' + ans.slice(0, 3).map(a => `${a.type} ${a.val}`).join(', ') : ''}` : `Standard query ${idh} ${qtxt}`;
+  }
+  function dhcp(p, d, off, pl) {
+    if (pl.length < 240) return label(p, 'DHCP', 'Dynamic Host Configuration Protocol', off, pl, 'DHCP');
+    const xid = u32(pl, 4), ch = macStr(pl, 28), MT = { 1: 'Discover', 2: 'Offer', 3: 'Request', 4: 'Decline', 5: 'ACK', 6: 'NAK', 7: 'Release', 8: 'Inform' };
+    const fields = [F('Message type', pl[0] === 1 ? 'Boot request' : 'Boot reply', off, 1), F('Transaction ID', '0x' + xid.toString(16), off + 4, 4), F('Your IP', ip4Str(pl, 16), off + 16, 4), F('Client MAC', ch, off + 28, 6)];
+    let o = 240, mt = 0, host = '';
+    while (o < pl.length && pl[o] !== 255) {
+      const c = pl[o]; if (c === 0) { o++; continue; }
+      const l = pl[o + 1];
+      if (c === 53) mt = pl[o + 2];
+      if (c === 12) host = latin1(pl, o + 2, l);
+      if (c === 50) fields.push(F('Requested IP', ip4Str(pl, o + 2), off + o, l + 2));
+      o += 2 + l;
+    }
+    if (host) fields.push(F('Host name', host, off, 0));
+    p.layers.push({ name: 'DHCP', title: 'Dynamic Host Configuration Protocol', off, len: pl.length, fields });
+    p.protos.add('dhcp'); p.proto = 'DHCP'; p.info = `DHCP ${MT[mt] || 'message'} - Transaction ID 0x${xid.toString(16)}${host ? ' (' + host + ')' : ''}`;
+  }
+
+  /* ---------- whole-capture analysis ---------- */
+  const isPrivate = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|fe80:|fc|fd|::1$)/i.test(ip);
+  function streamKey(p) {
+    const t = p.tcp ? 'tcp' : 'udp', x = p.tcp || p.udp, a = `${p.ip.src}:${x.sp}`, b = `${p.ip.dst}:${x.dp}`;
+    return a < b ? `${t}|${a}|${b}` : `${t}|${b}|${a}`;
+  }
+  function analyze(raw) {
+    const packets = raw.map(dissect);
+    const t0 = packets.length ? packets[0].ts : 0;
+    const convs = new Map(), streams = [], tcpState = new Map();
+    for (const p of packets) {
+      p.rel = p.ts - t0;
+      let key, kind, A, B;
+      if (p.ip && (p.tcp || p.udp)) {
+        key = streamKey(p); kind = p.tcp ? 'TCP' : 'UDP';
+        const [, a, b] = key.split('|'); A = a; B = b;
+      } else if (p.ip) { kind = p.ip.v === 6 ? 'IPv6' : 'IPv4'; [A, B] = [p.ip.src, p.ip.dst].sort(); key = `${kind}|${A}|${B}|${p.proto}`; kind = p.proto; }
+      else if (p.mac) { kind = p.proto; [A, B] = [p.mac.src, p.mac.dst].sort(); key = `L2|${A}|${B}|${p.proto}`; }
+      if (key) {
+        let c = convs.get(key);
+        if (!c) { c = { id: convs.size, key, kind, a: A, b: B, pkts: 0, bytes: 0, ab: 0, ba: 0, start: p.rel, end: p.rel, frames: [] }; convs.set(key, c); if (p.tcp) streams.push(c); }
+        c.pkts++; c.bytes += p.len; c.end = p.rel; c.frames.push(p.no);
+        const fromA = p.ip && (p.tcp || p.udp) ? `${p.ip.src}:${(p.tcp || p.udp).sp}` === A : (p.ip ? p.ip.src : p.mac.src) === A;
+        if (fromA) c.ab += p.len; else c.ba += p.len;
+        p.conv = c.id; p.fromA = fromA;
+      }
+      if (p.tcp) {
+        const st = tcpState.get(key) || {}; tcpState.set(key, st);
+        p.stream = streams.indexOf(convs.get(key));
+        const dir = p.fromA ? 'a' : 'b', oth = p.fromA ? 'b' : 'a', t = p.tcp;
+        if (st[dir] == null || (t.fl & 2)) st[dir] = t.seq;
+        t.rseq = (t.seq - st[dir]) >>> 0;
+        t.rack = (t.fl & 16) && st[oth] != null ? (t.ack - st[oth]) >>> 0 : 0;
+        if (p.proto === 'TCP') p.info = `${t.sp} → ${t.dp} [${t.fs.join(', ')}] Seq=${t.rseq}${t.fl & 16 ? ' Ack=' + t.rack : ''} Win=${t.win} Len=${t.plen}`;
+        put(p, 'tcp.stream', p.stream);
+      }
+    }
+    const convList = [...convs.values()];
+    const insights = detect(packets, convList);
+    const flagged = new Set(); insights.forEach(x => x.frames.forEach(n => flagged.add(n)));
+    packets.forEach(p => { if (flagged.has(p.no)) p.flag = true; });
+    return { packets, convs: convList, insights, stats: stats(packets), duration: packets.length ? packets[packets.length - 1].rel : 0 };
+  }
+
+  function stats(packets) {
+    const proto = new Map(), hosts = new Map(); let bytes = 0;
+    for (const p of packets) {
+      bytes += p.len;
+      const e = proto.get(p.proto) || { name: p.proto, pkts: 0, bytes: 0 }; e.pkts++; e.bytes += p.len; proto.set(p.proto, e);
+      if (p.ip) for (const [ip, dir] of [[p.ip.src, 'tx'], [p.ip.dst, 'rx']]) {
+        const h = hosts.get(ip) || { ip, tx: 0, rx: 0, pkts: 0 }; h[dir] += p.len; h.pkts++; hosts.set(ip, h);
+      }
+    }
+    return { bytes, protocols: [...proto.values()].sort((a, b) => b.pkts - a.pkts), hosts: [...hosts.values()].sort((a, b) => (b.tx + b.rx) - (a.tx + a.rx)) };
+  }
+
+  function mask(s) { if (!s) return ''; if (s.length <= 3) return '•'.repeat(s.length); return s[0] + '•'.repeat(Math.max(3, s.length - 2)) + s[s.length - 1]; }
+  function entropy(s) { const c = {}; for (const ch of s) c[ch] = (c[ch] || 0) + 1; let e = 0; for (const k in c) { const q = c[k] / s.length; e -= q * Math.log2(q); } return e; }
+  const baseDomain = n => n.split('.').slice(-2).join('.');
+
+  function detect(packets, convs) {
+    const out = [];
+    // 1. Port scans
+    const syn = new Map();
+    for (const p of packets) if (p.tcp && p.ip && (p.tcp.fl & 0x12) === 0x02) {
+      const k = p.ip.src + '>' + p.ip.dst; const e = syn.get(k) || { src: p.ip.src, dst: p.ip.dst, ports: new Set(), frames: [] };
+      e.ports.add(p.tcp.dp); e.frames.push(p.no); syn.set(k, e);
+    }
+    for (const e of syn.values()) if (e.ports.size >= 10) {
+      const open = new Set(), resp = [];
+      for (const p of packets) if (p.tcp && p.ip && p.ip.src === e.dst && p.ip.dst === e.src && e.ports.has(p.tcp.sp)) { resp.push(p.no); if ((p.tcp.fl & 0x12) === 0x12) open.add(p.tcp.sp); }
+      const ports = [...open].sort((a, b) => a - b);
+      out.push({ sev: 'high', kind: 'scan', title: `Port scan: ${e.src} probed ${e.ports.size} ports on ${e.dst}`,
+        what: `${e.src} knocked on ${e.ports.size} different doors (ports) of ${e.dst} in quick succession, without ever finishing a real conversation. That is what scanning tools like nmap do to map which services a machine is running.`,
+        why: ports.length ? `${ports.length} port${ports.length > 1 ? 's' : ''} answered "open": ${ports.map(portName).join(', ')}. An attacker now knows exactly what to try next.` : 'No port answered "open", so the scan found nothing to attack, but someone was looking.',
+        todo: `Find out who owns ${e.src}. If it is not an authorised security test, isolate it and close or firewall the services that answered on ${e.dst}.`,
+        frames: [...e.frames, ...resp].sort((a, b) => a - b), evidence: ports.map(pt => `Open: ${portName(pt)}`) });
+    }
+    // 2. ARP spoofing
+    const claims = new Map();
+    for (const p of packets) if (p.arp && p.arp.si !== '0.0.0.0') {
+      const e = claims.get(p.arp.si) || { macs: new Map(), frames: [] };
+      e.macs.set(p.arp.sm, (e.macs.get(p.arp.sm) || 0) + 1); e.frames.push(p.no); claims.set(p.arp.si, e);
+    }
+    for (const [ip, e] of claims) if (e.macs.size > 1) {
+      const list = [...e.macs].sort((a, b) => a[1] - b[1]);
+      const sus = list.slice(1).sort((a, b) => b[1] - a[1])[0] || list[0];
+      out.push({ sev: 'critical', kind: 'arp', title: `ARP spoofing: ${e.macs.size} devices claim to be ${ip}`,
+        what: `On a local network, ARP is how devices find each other ("who is ${ip}?"). Here ${e.macs.size} different network cards answered for ${ip}: ${list.map(([m, n]) => `${m} (${n}×)`).join(', ')}. Only one of them can be real.`,
+        why: `This is the classic way to put yourself in the middle of other people's traffic. If ${ip} is the router, every device that believed the fake answer is now sending its internet traffic through the attacker, who can read or change it.`,
+        todo: `The most likely impostor is ${sus[0]} (it sent the most claims). Locate that device by its MAC address on your switch or Wi-Fi controller, and enable Dynamic ARP Inspection or static ARP entries for the gateway.`,
+        frames: e.frames, evidence: list.map(([m, n]) => `${m} claimed ${ip} ${n} time${n > 1 ? 's' : ''}`) });
+    }
+    // 3. Cleartext credentials
+    const creds = []; const pend = new Map();
+    for (const p of packets) for (const c of p.creds) {
+      const k = c.proto + '|' + (p.tcp ? p.stream : p.no);
+      if (c.part === 'user') { pend.set(k, { ...c, frames: [p.no] }); continue; }
+      if (c.part === 'pass') { const u = pend.get(k) || { ...c, user: '', frames: [] }; u.secret = c.secret; u.frames.push(p.no); creds.push(u); pend.delete(k); continue; }
+      creds.push({ ...c, frames: [p.no] });
+    }
+    pend.forEach(u => creds.push({ ...u, secret: '' }));
+    if (creds.length) out.push({ sev: 'critical', kind: 'creds', title: `${creds.length} password${creds.length > 1 ? 's' : ''} sent in plain text`,
+      what: `These logins travelled across the network unencrypted. Anyone who can see the traffic (on the same Wi-Fi, a compromised router, or the attacker from the ARP spoofing above) can read them exactly as shown here.`,
+      why: 'Reused passwords make this worse: one leaked login often opens other accounts too.',
+      todo: 'Change these passwords now. Then switch the services to their encrypted versions: HTTPS instead of HTTP, SFTP or FTPS instead of FTP, SSH instead of Telnet.',
+      frames: creds.flatMap(c => c.frames), evidence: [], creds: creds.map(c => ({ proto: c.proto, host: c.host, user: c.user, secret: c.secret, masked: mask(c.secret), where: c.where })) });
+    // 4. DNS tunnelling
+    const dom = new Map();
+    for (const p of packets) if (p.dns && !p.dns.qr) for (const q of p.dns.qs) {
+      const labels = q.name.split('.'), longest = labels.reduce((a, b) => b.length > a.length ? b : a, '');
+      if (longest.length >= 30 || (longest.length >= 20 && entropy(longest) > 3.8)) {
+        const b = baseDomain(q.name); const e = dom.get(b) || { n: 0, chars: 0, frames: [], sample: q.name }; e.n++; e.chars += q.name.length - b.length - 1; e.frames.push(p.no); dom.set(b, e);
+      }
+    }
+    for (const [b, e] of dom) if (e.n >= 4) {
+      const ans = packets.filter(p => p.dns && p.dns.qr && p.dns.qs.some(q => q.name.endsWith(b))).map(p => p.no);
+      out.push({ sev: 'high', kind: 'dnstunnel', title: `Possible data theft over DNS to ${b}`,
+        what: `${e.n} DNS lookups asked for strange, very long random-looking names under ${b}, for example ${e.sample.slice(0, 60)}${e.sample.length > 60 ? '…' : ''}. Normal websites don't have names like that.`,
+        why: `This is how malware sneaks data out of a network: it hides chunks of the data inside the names it "looks up", because DNS is almost never blocked. About ${Math.round(e.chars * 0.6)} bytes may have left this way.`,
+        todo: `Find the machine that sent these lookups and check it for malware. Block ${b} at your DNS resolver and consider DNS monitoring that flags long or high-entropy names.`,
+        frames: [...e.frames, ...ans].sort((x, y) => x - y), evidence: [`${e.n} suspicious lookups`, `Example: ${e.sample}`] });
+    }
+    // 5. Ping sweep
+    const pings = new Map();
+    for (const p of packets) if (p.icmp && ((p.icmp.t === 8 && !p.icmp.v6) || (p.icmp.t === 128 && p.icmp.v6))) { const e = pings.get(p.ip.src) || { t: new Set(), frames: [] }; e.t.add(p.ip.dst); e.frames.push(p.no); pings.set(p.ip.src, e); }
+    for (const [src, e] of pings) if (e.t.size >= 10) out.push({ sev: 'medium', kind: 'sweep', title: `Ping sweep: ${src} pinged ${e.t.size} hosts`,
+      what: `${src} sent "are you there?" pings to ${e.t.size} different addresses. That is a quick way to find out which machines exist on a network.`,
+      why: 'Often the first step before a port scan. Harmless if it is your monitoring system, suspicious if not.', todo: `Confirm whether ${src} is a known monitoring or admin machine.`, frames: e.frames, evidence: [] });
+    // 6. SYN flood
+    const half = new Map();
+    for (const p of packets) if (p.tcp && (p.tcp.fl & 0x12) === 0x02) { const k = p.ip.dst + ':' + p.tcp.dp; const e = half.get(k) || { srcs: new Set(), n: 0, frames: [] }; e.srcs.add(p.ip.src); e.n++; if (e.frames.length < 500) e.frames.push(p.no); half.set(k, e); }
+    for (const [k, e] of half) if (e.n >= 200 && e.srcs.size >= 20) out.push({ sev: 'high', kind: 'flood', title: `Possible SYN flood against ${k}`,
+      what: `${e.n} connection attempts from ${e.srcs.size} different addresses hit ${k}. A flood like this tries to exhaust the server so real users can't connect.`,
+      why: 'Denial-of-service attacks take services offline.', todo: 'Enable SYN cookies and rate limiting, or ask your provider about DDoS protection.', frames: e.frames, evidence: [] });
+    // 7. Unencrypted services
+    const plain = new Map();
+    for (const p of packets) for (const pr of ['http', 'ftp', 'telnet', 'pop', 'imap', 'smtp']) if (p.protos.has(pr)) {
+      const e = plain.get(pr) || { hosts: new Set(), frames: [] }; e.hosts.add(p.ip ? (p.http && p.http.hdr.host) || p.dst : p.dst); if (e.frames.length < 300) e.frames.push(p.no); plain.set(pr, e);
+    }
+    if (plain.size) {
+      const names = { http: 'HTTP (web)', ftp: 'FTP (file transfer)', telnet: 'Telnet (remote terminal)', pop: 'POP3 (mail)', imap: 'IMAP (mail)', smtp: 'SMTP (mail)' };
+      out.push({ sev: 'medium', kind: 'plain', title: `Unencrypted traffic: ${[...plain.keys()].map(k => k.toUpperCase()).join(', ')}`,
+        what: `Some traffic used old protocols with no encryption: ${[...plain].map(([k, e]) => `${names[k]} to ${[...e.hosts].slice(0, 3).join(', ')}`).join('; ')}.`,
+        why: 'Anything sent this way, including pages, files, cookies and passwords, can be read and changed by anyone on the path.',
+        todo: 'Move these services to their encrypted versions (HTTPS, SFTP, SSH, IMAPS/POP3S/SMTPS).',
+        frames: [...plain.values()].flatMap(e => e.frames).sort((a, b) => a - b), evidence: [] });
+    }
+    const rank = { critical: 0, high: 1, medium: 2, info: 3 };
+    return out.sort((a, b) => rank[a.sev] - rank[b.sev]);
+  }
+
+  /* ---------- plain-English description of one packet ---------- */
+  function explain(p) {
+    const s = p.ip ? p.ip.src : p.src, d = p.ip ? p.ip.dst : p.dst;
+    if (p.malformed) return 'This packet is cut off or damaged, so it could not be fully read.';
+    if (p.arp) {
+      const a = p.arp;
+      if (a.op === 1) return a.si === a.ti ? `${a.si} announces its own address to the whole local network (a "gratuitous" ARP).` : `${a.si} shouts to the local network: "Who has ${a.ti}? Tell me your hardware address."`;
+      return `Answer on the local network: "${a.si} is at hardware address ${a.sm}." Devices that hear this will send ${a.si}'s traffic to that card.`;
+    }
+    if (p.dns) {
+      const q = p.dns.qs[0]; if (!q) return `DNS message between ${s} and ${d}.`;
+      if (!p.dns.qr) return `${s} asks the name server ${d}: "What is the ${q.type === 'A' ? 'IPv4 address' : q.type === 'AAAA' ? 'IPv6 address' : q.type + ' record'} of ${q.name}?"`;
+      if (p.dns.rc === 3) return `The name server says ${q.name} does not exist.`;
+      return `The name server replies: ${q.name} is ${p.dns.ans.length ? p.dns.ans.map(a => a.val).slice(0, 3).join(', ') : 'unknown (no answer)'}.`;
+    }
+    if (p.creds.length) { const c = p.creds[0]; return `${s} sends ${c.part === 'user' ? 'a username' : 'login details'} to ${p.http && p.http.hdr.host || d} over ${c.proto.split(' ')[0]}, in plain text that anyone on the network can read.`; }
+    if (p.http) {
+      const h = p.http;
+      if (h.method) return `${s} asks the web server ${h.hdr.host || d} for ${h.uri} (${h.method} request, unencrypted).`;
+      if (h.status) return `The web server replies with status ${h.status}${h.status < 300 ? ' (OK)' : h.status < 400 ? ' (redirect)' : h.status < 500 ? ' (client error)' : ' (server error)'}${h.hdr['content-type'] ? `, sending ${h.hdr['content-type'].split(';')[0]}` : ''}.`;
+    }
+    if (p.tls) {
+      if (p.tls.recs.includes('Client Hello')) return `${s} starts an encrypted connection${p.tls.sni ? ` and says it wants to talk to ${p.tls.sni}` : ''}. The name is visible; everything after this is encrypted.`;
+      if (p.tls.recs.includes('Server Hello')) return `The server ${s} agrees on encryption settings with ${d}.`;
+      if (p.tls.recs.includes('Application Data')) return `Encrypted data from ${s} to ${d}. The content can't be read without the session keys.`;
+      return `TLS (encryption) housekeeping between ${s} and ${d}.`;
+    }
+    if (p.protos.has('ftp')) return `${s} and ${d} exchange FTP commands in plain text: "${p.info.replace(/^(Request|Response): /, '')}".`;
+    if (p.protos.has('telnet')) return `Telnet keystrokes or screen output between ${s} and ${d}, unencrypted.`;
+    if (p.dhcp || p.protos.has('dhcp')) return `A device is asking for, or being given, an IP address automatically (DHCP).`;
+    if (p.icmp) {
+      const t = p.icmp.t, v6 = p.icmp.v6;
+      if ((!v6 && t === 8) || (v6 && t === 128)) return `${s} pings ${d}: "Are you there?"`;
+      if ((!v6 && t === 0) || (v6 && t === 129)) return `${s} answers the ping: "Yes, I'm here."`;
+      if (!v6 && t === 3) return `A router or host tells ${d} that its packet could not be delivered.`;
+      return `Network control message (${p.info}) from ${s} to ${d}.`;
+    }
+    if (p.tcp) {
+      const t = p.tcp, f = t.fl, svc = PORTS[t.dp] ? ` (${PORTS[t.dp]})` : '';
+      if ((f & 0x12) === 0x02) return `${s} asks ${d} to open a connection on port ${t.dp}${svc}. Step 1 of the TCP handshake.`;
+      if ((f & 0x12) === 0x12) return `${s} accepts the connection on port ${t.sp}${PORTS[t.sp] ? ` (${PORTS[t.sp]})` : ''}. Step 2 of the handshake; the port is open.`;
+      if (f & 4) return `${s} refuses or abruptly ends the connection with ${d} (reset)${t.sp && PORTS[t.sp] ? `; nothing is listening on ${portName(t.sp)}` : ''}.`;
+      if (f & 1) return `${s} politely closes its side of the connection to ${d}.`;
+      if (t.plen) return `${s} sends ${t.plen} bytes of data to ${d} on port ${t.dp}${svc}.`;
+      return `${s} confirms it received ${d}'s data (acknowledgement).`;
+    }
+    if (p.udp) return `${s} sends a ${p.udp.plen}-byte UDP message to ${d} on port ${portName(p.udp.dp)}.`;
+    return `${p.proto} frame from ${s || 'unknown'} to ${d || 'unknown'}.`;
+  }
+
+  /* ---------- reassemble a TCP stream ---------- */
+  function followStream(cap, convId) {
+    const c = cap.convs[convId]; if (!c) return [];
+    const seen = { a: new Set(), b: new Set() }, out = [];
+    for (const n of c.frames) {
+      const p = cap.packets[n - 1]; if (!p.tcp || !p.tcp.plen) continue;
+      const dir = p.fromA ? 'a' : 'b'; if (seen[dir].has(p.tcp.seq)) continue; seen[dir].add(p.tcp.seq);
+      const last = out[out.length - 1];
+      const txt = latin1(p.tcp.pl, 0, p.tcp.plen);
+      if (last && last.dir === dir) last.text += txt; else out.push({ dir, text: txt, from: dir === 'a' ? c.a : c.b });
+    }
+    return out;
+  }
+
+  /* ---------- display filters ---------- */
+  const PROTOS = new Set(['frame', 'eth', 'vlan', 'arp', 'ip', 'ipv6', 'tcp', 'udp', 'icmp', 'icmpv6', 'igmp', 'dns', 'mdns', 'llmnr', 'http', 'tls', 'ftp', 'telnet', 'smtp', 'pop', 'imap', 'dhcp', 'ntp', 'quic', 'ssdp', 'nbns', 'ssh', 'gre', 'esp']);
+  const FIELDS = new Set(['frame.number', 'frame.len', 'eth.src', 'eth.dst', 'eth.addr', 'vlan.id', 'arp.src.ip', 'arp.dst.ip', 'arp.opcode', 'ip.src', 'ip.dst', 'ip.addr', 'ip.ttl', 'ip.proto', 'ipv6.src', 'ipv6.dst', 'ipv6.addr',
+    'tcp.srcport', 'tcp.dstport', 'tcp.port', 'tcp.len', 'tcp.stream', 'tcp.flags.syn', 'tcp.flags.ack', 'tcp.flags.fin', 'tcp.flags.rst', 'tcp.flags.psh', 'tcp.flags.urg', 'tcp.flags.ece', 'tcp.flags.cwr', 'udp.srcport', 'udp.dstport', 'udp.port', 'port',
+    'icmp.type', 'icmpv6.type', 'dns.qry.name', 'dns.qry.type', 'dns.a', 'dns.flags.response', 'http.host', 'http.request.method', 'http.request.uri', 'http.response.code', 'http.user_agent', 'http.request', 'http.response', 'tls.sni', 'tls.handshake.client_hello']);
+  const ALIAS = { 'tcp.flags.reset': 'tcp.flags.rst', 'ip.host': 'ip.addr', host: 'ip.addr', addr: 'ip.addr', 'frame.no': 'frame.number' };
+  function ipNum(s) { const m = s.split('.'); if (m.length !== 4) return null; return m.reduce((a, b) => a * 256 + (+b), 0); }
+  function cidrMatch(ip, cidr) { const [net, bits] = cidr.split('/'); const a = ipNum(ip), b = ipNum(net); if (a == null || b == null) return false; const n = +bits; if (n === 0) return true; const sh = 2 ** (32 - n); return Math.floor(a / sh) === Math.floor(b / sh); }
+
+  function compile(src) {
+    const s = src.trim(); if (!s) return null;
+    const re = /\s*(\(|\)|&&|\|\||!=|==|>=|<=|>|<|!|\{|\}|,|"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.:\-\/]+)/y;
+    const toks = []; re.lastIndex = 0;
+    while (re.lastIndex < s.length) {
+      const at = re.lastIndex, m = re.exec(s);
+      if (!m) { if (/^\s*$/.test(s.slice(at))) break; throw new Error(`Unexpected character "${s.slice(at).trim()[0]}"`); }
+      toks.push(m[1]);
+    }
+    let i = 0;
+    const peek = () => toks[i], next = () => toks[i++];
+    const word = (t, ...w) => t != null && w.includes(t.toLowerCase());
+    const OPS = { '==': 'eq', eq: 'eq', '!=': 'ne', ne: 'ne', '>': 'gt', gt: 'gt', '<': 'lt', lt: 'lt', '>=': 'ge', ge: 'ge', '<=': 'le', le: 'le', contains: 'contains', matches: 'matches', in: 'in' };
+    function orE() { let l = andE(); while (peek() === '||' || word(peek(), 'or')) { next(); const r = andE(), a = l; l = p => a(p) || r(p); } return l; }
+    function andE() { let l = notE(); while (peek() === '&&' || word(peek(), 'and')) { next(); const r = notE(), a = l; l = p => a(p) && r(p); } return l; }
+    function notE() { if (peek() === '!' || word(peek(), 'not')) { next(); const e = notE(); return p => !e(p); } return prim(); }
+    function value() {
+      const t = next(); if (t == null) throw new Error('Expected a value at the end');
+      if (t[0] === '"') return JSON.parse(t);
+      if (/^[()&|!]/.test(t)) throw new Error(`Expected a value but found "${t}"`);
+      return t;
+    }
+    function prim() {
+      const t = next();
+      if (t == null) throw new Error('The filter ends too early');
+      if (t === '(') { const e = orE(); if (next() !== ')') throw new Error('Missing closing ")"'); return e; }
+      if (word(t, 'host')) { const v = value(); return p => (p.f['ip.addr'] || []).includes(v); }
+      if (/^\d{1,3}(\.\d{1,3}){3}(\/\d+)?$/.test(t)) return t.includes('/') ? p => (p.f['ip.addr'] || []).some(x => cidrMatch(x, t)) : p => (p.f['ip.addr'] || []).includes(t);
+      const name = ALIAS[t.toLowerCase()] || t.toLowerCase();
+      const op = peek() && OPS[peek().toLowerCase()];
+      if (!op) {
+        if (FIELDS.has(name)) return p => !!(p.f[name] && p.f[name].length && p.f[name].some(v => v !== 0));
+        if (PROTOS.has(name)) return p => p.protos.has(name);
+        throw new Error(`"${t}" is not a protocol or field I know. Try tcp, dns, http, ip.addr, tcp.port …`);
+      }
+      if (!FIELDS.has(name)) throw new Error(`"${t}" is not a field I know. Try ip.addr, tcp.port, dns.qry.name, http.host, tls.sni …`);
+      next();
+      if (op === 'in') {
+        if (next() !== '{') throw new Error('"in" needs a set like {80 443}');
+        const set = new Set(); while (peek() != null && peek() !== '}') { const v = value(); if (v !== ',') set.add(String(v).toLowerCase()); }
+        if (next() !== '}') throw new Error('Missing closing "}"');
+        return p => (p.f[name] || []).some(v => set.has(String(v).toLowerCase()));
+      }
+      const v = value(), vl = String(v).toLowerCase(), vn = Number(v);
+      let rx = null; if (op === 'matches') { try { rx = new RegExp(v, 'i'); } catch (e) { throw new Error('Invalid regular expression'); } }
+      const cmp = x => {
+        const xs = String(x).toLowerCase();
+        switch (op) {
+          case 'eq': return v.includes('/') && /addr|src|dst/.test(name) ? cidrMatch(xs, v) : (isNaN(vn) || typeof x !== 'number' ? xs === vl : x === vn);
+          case 'contains': return xs.includes(vl);
+          case 'matches': return rx.test(xs);
+          case 'gt': return +x > vn; case 'lt': return +x < vn; case 'ge': return +x >= vn; case 'le': return +x <= vn;
+        }
+        return false;
+      };
+      if (op === 'ne') return p => { const a = p.f[name] || []; return a.length > 0 && !a.some(x => String(x).toLowerCase() === vl); };
+      return p => (p.f[name] || []).some(cmp);
+    }
+    const e = orE();
+    if (i < toks.length) throw new Error(`Unexpected "${toks[i]}". Join conditions with && or ||`);
+    return e;
+  }
+
+  /* ---------- compact, privacy-safe digest of a capture for an LLM ---------- */
+  function summarize(cap, name) {
+    const fB = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    const L = [], P = cap.packets;
+    L.push(`CAPTURE: ${name || 'capture'} | ${P.length} packets | ${cap.duration.toFixed(2)} s | ${fB(cap.stats.bytes)}`);
+    L.push('', 'PROTOCOLS (packets): ' + cap.stats.protocols.slice(0, 12).map(p => `${p.name} ${p.pkts}`).join(', '));
+    L.push('', 'TOP HOSTS (sent/received):');
+    cap.stats.hosts.slice(0, 12).forEach(h => L.push(`- ${h.ip}${isPrivate(h.ip) ? ' (private)' : ''}: ${fB(h.tx)} / ${fB(h.rx)}`));
+    L.push('', 'TOP CONVERSATIONS:');
+    [...cap.convs].sort((a, b) => b.bytes - a.bytes).slice(0, 15).forEach(c => L.push(`- ${c.kind} ${c.a} <-> ${c.b}: ${c.pkts} pkts, ${fB(c.bytes)}, ${(c.end - c.start).toFixed(2)} s, starts at ${c.start.toFixed(2)} s`));
+    const dns = new Map(), sni = new Set(), http = [], arp = new Map();
+    for (const p of P) {
+      if (p.dns && p.dns.qr) for (const q of p.dns.qs) dns.set(q.name, p.dns.ans.map(a => a.val).slice(0, 2).join(', ') || (p.dns.rc ? 'error' : '-'));
+      if (p.dns && !p.dns.qr) for (const q of p.dns.qs) if (!dns.has(q.name)) dns.set(q.name, '(no reply seen)');
+      if (p.tls && p.tls.sni) sni.add(p.tls.sni);
+      if (p.http && http.length < 20) http.push(`- ${p.rel.toFixed(2)} s ${p.ip ? p.ip.src : ''} -> ${p.http.hdr.host || p.dst}: ${p.http.method ? p.http.method + ' ' + p.http.uri.slice(0, 80) : 'response ' + p.http.status}`);
+      if (p.arp) { const s = arp.get(p.arp.si) || new Set(); s.add(p.arp.sm); arp.set(p.arp.si, s); }
+    }
+    if (dns.size) { L.push('', `DNS NAMES LOOKED UP (${dns.size}):`); [...dns].slice(0, 40).forEach(([n, a]) => L.push(`- ${n.length > 90 ? n.slice(0, 90) + '…' : n} -> ${a}`)); }
+    if (sni.size) L.push('', 'TLS SERVER NAMES: ' + [...sni].slice(0, 30).join(', '));
+    if (http.length) { L.push('', 'PLAINTEXT HTTP:'); L.push(...http); }
+    if (arp.size) { L.push('', 'ARP (IP -> MACs claiming it):'); [...arp].slice(0, 20).forEach(([ip, m]) => L.push(`- ${ip} -> ${[...m].join(', ')}`)); }
+    L.push('', `AUTOMATED FINDINGS (${cap.insights.length}):`);
+    if (!cap.insights.length) L.push('- none');
+    cap.insights.forEach(x => {
+      L.push(`- [${x.sev}] ${x.title}. ${x.what}`);
+      (x.evidence || []).slice(0, 5).forEach(e => L.push(`    * ${e}`));
+      (x.creds || []).forEach(c => L.push(`    * ${c.proto} to ${c.host}: user "${c.user || '?'}", password ${c.secret ? 'captured (hidden here)' : 'not captured'}`));
+    });
+    const s = L.join('\n');
+    return s.length > 14000 ? s.slice(0, 14000) + '\n…(truncated)' : s;
+  }
+  function packetDigest(p) {
+    return `Packet ${p.no} at ${p.rel.toFixed(4)} s, ${p.len} bytes: ${p.src} -> ${p.dst}, ${p.proto}: ${p.info}\nLayers: ${p.layers.map(l => l.title).join(' | ')}`;
+  }
+
+  return { parseCapture, analyze, compile, explain, followStream, portName, mask, isPrivate, summarize, packetDigest };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+</script>
+<script>
+{
+const DEMO = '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';
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtB = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+const fmtDur = s => s < 1 ? Math.round(s * 1000) + ' ms' : s < 120 ? s.toFixed(2) + ' s' : s < 7200 ? (s / 60).toFixed(1) + ' min' : (s / 3600).toFixed(1) + ' h';
+const show = (txt) => txt.replace(/[^\x20-\x7e\n\t]/g, c => c === '\r' ? '' : '·');
+const PCLS = { TLS: 'p-tls', QUIC: 'p-tls', SSH: 'p-tls', HTTP: 'p-clear', FTP: 'p-clear', TELNET: 'p-clear', SMTP: 'p-clear', POP: 'p-clear', IMAP: 'p-clear', DNS: 'p-dns', MDNS: 'p-dns', LLMNR: 'p-dns', DHCP: 'p-dns', ARP: 'p-arp' };
+const SEV = { critical: 'Critical', high: 'High', medium: 'Worth a look', info: 'Note' };
+const EXAMPLES = ['dns', 'http', 'tls.sni contains github', 'tcp.flags.syn==1 && tcp.flags.ack==0', 'tcp.port in {80 443}', '!arp && !dns', 'ip.addr==192.168.1.0/24', 'frame.len > 1000'];
+const ROW = 26, HEAD = 30;
+let cap = null, view = [], sel = -1, fname = '', tab = 'ins', sortK = 'bytes', sortD = -1, hx = [], ha = [];
+const plist = $('#plist'), prows = $('#prows'), pspace = $('#pspace');
+
+function status(msg, bad) { const s = $('#status'); s.textContent = msg; s.className = bad ? 'err' : ''; if (bad && !$('#app').hidden) { $('#fmsg').textContent = msg; $('#fmsg').className = 'fmsg err'; } }
+
+function load(ab, name) {
+  status(`Reading ${name} (${fmtB(ab.byteLength)})…`);
+  setTimeout(() => {
+    try {
+      const r = Core.parseCapture(ab);
+      if (!r.packets.length) throw new Error('This capture contains no packets.');
+      cap = Core.analyze(r.packets); cap.format = r.format; cap.truncated = r.truncated; fname = name;
+      start();
+      status('');
+    } catch (e) { status(e.message || 'Could not read this file.', true); }
+  }, 20);
+}
+function openFile(f) { if (!f) return; if (f.size > 600 * 1048576) { status('That file is over 600 MB. Split it with editcap first, so the browser does not run out of memory.', true); return; } f.arrayBuffer().then(ab => load(ab, f.name)).catch(() => status('Could not read that file.', true)); }
+function loadDemo() { const bin = atob(DEMO), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); load(u.buffer, 'demo-home-network.pcap'); }
+
+function start() {
+  $('#hero').hidden = true; $('#app').hidden = false;
+  const hosts = cap.stats.hosts.length, bad = cap.insights.filter(x => x.sev === 'critical' || x.sev === 'high').length;
+  $('#sum').innerHTML = `<h2>${esc(fname)}</h2>` +
+    `<span class="chip"><b>${cap.packets.length.toLocaleString()}</b> packets</span><span class="chip"><b>${fmtDur(cap.duration)}</b> long</span>` +
+    `<span class="chip"><b>${hosts}</b> IP addresses</span><span class="chip"><b>${fmtB(cap.stats.bytes)}</b> of traffic</span>` +
+    `<span class="chip${bad ? ' bad' : ''}"><b>${cap.insights.length}</b> finding${cap.insights.length === 1 ? '' : 's'}</span>` +
+    `<span class="chip">${esc(cap.format)}${cap.truncated ? ' · file ends mid-packet' : ''}</span>`;
+  $('#ex').innerHTML = EXAMPLES.map(x => `<button type="button" data-f="${esc(x)}">${esc(x)}</button>`).join('');
+  $('#filter').value = '';
+  applyFilter('');
+  renderInsights(); renderConvs(); renderStats();
+  const ci = $('#c-ins'); ci.textContent = cap.insights.length; ci.className = 'c' + (bad ? ' bad' : '');
+  $('#c-cv').textContent = cap.convs.length.toLocaleString();
+  resetAI();
+  setTab(cap.insights.length ? 'ins' : 'pk');
+  window.scrollTo(0, 0);
+}
+
+/* ---------- filtering ---------- */
+function applyFilter(src) {
+  const inp = $('#filter'), msg = $('#fmsg');
+  let fn;
+  try { fn = Core.compile(src); }
+  catch (e) { inp.classList.add('bad'); msg.textContent = e.message; msg.className = 'fmsg err'; return false; }
+  inp.classList.remove('bad');
+  view = []; cap.packets.forEach((p, i) => { if (!fn || fn(p)) view.push(i); });
+  msg.className = 'fmsg';
+  msg.textContent = fn ? `Showing ${view.length.toLocaleString()} of ${cap.packets.length.toLocaleString()} packets` : `${cap.packets.length.toLocaleString()} packets. Red dots mark packets involved in a finding.`;
+  $('#c-pk').textContent = view.length.toLocaleString();
+  pspace.style.height = (HEAD + view.length * ROW) + 'px'; plist.scrollTop = 0;
+  if (view.length) select(view[0], false); else { sel = -1; drawRows(); $('#plain').textContent = 'No packets match this filter.'; $('#tree').innerHTML = ''; $('#hex').innerHTML = ''; }
+  return true;
+}
+function setFilter(f) { $('#filter').value = f; if (applyFilter(f)) setTab('pk'); }
+
+/* ---------- packet list ---------- */
+function drawRows() {
+  const top = plist.scrollTop, h = plist.clientHeight || 400;
+  const a = Math.max(0, Math.floor((top - HEAD) / ROW) - 6), b = Math.min(view.length, Math.ceil((top + h) / ROW) + 6);
+  let s = '';
+  for (let i = a; i < b; i++) {
+    const k = view[i], p = cap.packets[k];
+    s += `<div class="prow ${PCLS[p.proto] || ''}${p.flag ? ' flag' : ''}${k === sel ? ' sel' : ''}" style="top:${HEAD + i * ROW}px" data-k="${i}"><span class="n">${p.no}</span><span>${p.rel.toFixed(6)}</span><span>${esc(p.src)}</span><span>${esc(p.dst)}</span><span><b class="pp">${esc(p.proto)}</b></span><span class="r">${p.len}</span><span>${esc(p.info)}</span></div>`;
+  }
+  prows.innerHTML = s;
+}
+let raf = 0;
+plist.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawRows(); }); });
+prows.addEventListener('click', e => { const r = e.target.closest('.prow'); if (r) { select(view[+r.dataset.k], false); plist.focus({ preventScroll: true }); } });
+plist.addEventListener('keydown', e => {
+  if (!view.length) return;
+  const pos = view.indexOf(sel), step = { ArrowDown: 1, ArrowUp: -1, PageDown: 15, PageUp: -15, Home: -1e9, End: 1e9 }[e.key];
+  if (step == null) return; e.preventDefault();
+  select(view[Math.max(0, Math.min(view.length - 1, pos + step))], true);
+});
+function select(k, scroll) {
+  sel = k;
+  if (scroll) { const i = view.indexOf(k), y = HEAD + i * ROW; if (y < plist.scrollTop + HEAD) plist.scrollTop = y - HEAD; else if (y + ROW > plist.scrollTop + plist.clientHeight) plist.scrollTop = y + ROW - plist.clientHeight; }
+  drawRows(); detail(cap.packets[k]);
+}
+
+/* ---------- details + bytes ---------- */
+function fld(f) {
+  const lab = esc(f.label) + (f.value ? `: <b>${esc(f.value)}</b>` : '');
+  return f.kids ? `<details><summary class="fl" data-o="${f.off}" data-l="${f.len}">${lab}</summary>${f.kids.map(fld).join('')}</details>` : `<div class="fl" data-o="${f.off}" data-l="${f.len}">${lab}</div>`;
+}
+function detail(p) {
+  const pl = $('#plain'), risky = p.creds.length || p.flag;
+  pl.className = 'plain' + (risky ? ' bad' : '');
+  let acts = '';
+  if (p.tcp) acts += `<button class="btn small ghost" type="button" data-act="follow">Follow TCP stream</button>`;
+  if (p.conv != null) acts += `<button class="btn small ghost" type="button" data-act="conv">Show this conversation</button>`;
+  acts += `<button class="btn small ghost" type="button" data-act="ai">Ask AI about this packet</button>`;
+  const why = p.flag ? cap.insights.filter(x => x.frames.includes(p.no)).map(x => x.title) : [];
+  pl.innerHTML = `<small>Packet ${p.no} in plain English</small>${esc(Core.explain(p))}${why.length ? `<small style="margin-top:6px">Part of: ${esc(why.join(' · '))}</small>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}`;
+  const n = p.layers.length;
+  $('#tree').innerHTML = p.layers.map((L, i) => `<details class="layer"${i >= n - 2 || n < 4 ? ' open' : ''}><summary data-o="${L.off}" data-l="${L.len}">${esc(L.title)}</summary>${L.fields.map(fld).join('')}</details>`).join('');
+  const d = p.data, lim = Math.min(d.length, 65536); let s = '';
+  for (let o = 0; o < lim; o += 16) {
+    let h = '', a = '';
+    for (let j = o; j < Math.min(o + 16, lim); j++) { const b = d[j]; h += `<i data-i="${j}">${b.toString(16).padStart(2, '0')}</i> `; a += `<i data-i="${j}">${b >= 32 && b < 127 ? esc(String.fromCharCode(b)) : '.'}</i>`; }
+    s += `<div class="hl"><span class="ho">${o.toString(16).padStart(4, '0')}</span><span class="hx">${h}</span><span class="ha">${a}</span></div>`;
+  }
+  if (lim < d.length) s += `<div class="ho">… ${d.length - lim} more bytes not shown</div>`;
+  const hexEl = $('#hex'); hexEl.innerHTML = s;
+  hx = [...hexEl.querySelectorAll('.hx i')]; ha = [...hexEl.querySelectorAll('.ha i')];
+}
+function mark(el) {
+  document.querySelectorAll('#tree .on').forEach(x => x.classList.remove('on'));
+  hx.forEach(x => x.classList.remove('on')); ha.forEach(x => x.classList.remove('on'));
+  if (!el) return;
+  el.classList.add('on');
+  const o = +el.dataset.o, l = +el.dataset.l;
+  for (let i = o; i < o + l && i < hx.length; i++) { hx[i].classList.add('on'); ha[i].classList.add('on'); }
+  if (l && hx[o]) hx[o].scrollIntoView({ block: 'nearest' });
+}
+$('#tree').addEventListener('click', e => { const el = e.target.closest('[data-o]'); if (el) mark(el); });
+$('#hex').addEventListener('click', e => {
+  const b = e.target.closest('i[data-i]'); if (!b) return;
+  const i = +b.dataset.i; let best = null, bl = 1e9;
+  document.querySelectorAll('#tree [data-o]').forEach(el => { const o = +el.dataset.o, l = +el.dataset.l; if (l > 0 && i >= o && i < o + l && l <= bl) { best = el; bl = l; } });
+  if (best) { let p = best.parentElement; while (p && p.id !== 'tree') { if (p.tagName === 'DETAILS') p.open = true; p = p.parentElement; } mark(best); best.scrollIntoView({ block: 'nearest' }); }
+});
+$('#plain').addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'); if (!a || sel < 0) return;
+  const p = cap.packets[sel];
+  if (a.dataset.act === 'follow') follow(p);
+  if (a.dataset.act === 'conv') setFilter(convFilter(cap.convs[p.conv]));
+  if (a.dataset.act === 'ai') { setTab('ai'); ask(`Explain packet ${p.no} in the context of this capture: what it is, why it was sent, and whether it is suspicious.\n\n${Core.packetDigest(p)}`, `What is packet ${p.no}?`); }
+});
+
+/* ---------- follow stream ---------- */
+let streamText = '';
+function follow(p) {
+  const segs = Core.followStream(cap, p.conv), c = cap.convs[p.conv];
+  $('#mtitle').textContent = `TCP stream ${p.stream}: ${c.a} ⇄ ${c.b}`;
+  let total = 0; const parts = [];
+  for (const s of segs) { if (total > 300000) break; const t = show(s.text).slice(0, 300000 - total); total += t.length; parts.push({ ...s, t }); }
+  streamText = parts.map(s => `--- ${s.from}\n${s.t}`).join('\n');
+  $('#mbody').innerHTML = parts.length ? parts.map(s => `<div class="seg ${s.dir}"><span class="who">${esc(s.from)} sent:</span><pre>${esc(s.t)}</pre></div>`).join('') + (total > 300000 ? '<p>Stream shortened for display.</p>' : '')
+    : '<p>No data was sent in this connection, only handshake and control packets.</p>';
+  $('#modal').classList.add('open'); $('#mclose').focus();
+}
+function closeModal() { $('#modal').classList.remove('open'); plist.focus({ preventScroll: true }); }
+$('#mclose').addEventListener('click', closeModal);
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').classList.contains('open')) closeModal(); });
+$('#mcopy').addEventListener('click', async () => { const b = $('#mcopy'); try { await navigator.clipboard.writeText(streamText); b.textContent = 'Copied'; } catch (e) { b.textContent = 'Copy blocked'; } setTimeout(() => b.textContent = 'Copy text', 1500); });
+
+/* ---------- insights ---------- */
+function renderInsights() {
+  const L = cap.insights, v = $('#v-ins');
+  if (!L.length) {
+    v.innerHTML = `<div class="ok"><h3 style="margin-top:0">No red flags found</h3><p>Packetscope checked this capture for port scans, ping sweeps, ARP spoofing, SYN floods, passwords sent in plain text, unencrypted services and data hidden in DNS lookups, and found none of them. That does not prove the traffic is safe, but nothing obvious stands out. Open the Packets tab to explore it yourself.</p></div>`;
+    return;
+  }
+  v.innerHTML = `<div class="cards">${L.map((x, i) => `<article class="card s-${x.sev}"><span class="sev">${SEV[x.sev]}</span><h3>${esc(x.title)}</h3><p>${esc(x.what)}</p>
+    <div class="two"><div><h4>Why it matters</h4><p>${esc(x.why)}</p></div><div><h4>What to do</h4><p>${esc(x.todo)}</p></div></div>
+    ${x.creds ? `<div class="creds"><table class="stack"><thead><tr><th>Service</th><th>Server</th><th>Username</th><th>Password</th></tr></thead><tbody>${x.creds.map((c, j) => `<tr><td>${esc(c.proto)}${c.where ? ' ' + esc(c.where) : ''}</td><td>${esc(c.host || '')}</td><td>${esc(c.user || '(not captured)')}</td><td><span data-pw="${i}-${j}">${esc(c.masked || '(not captured)')}</span>${c.secret ? `<button class="reveal" type="button" data-rv="${i}-${j}">Reveal</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${x.evidence.length ? `<ul>${x.evidence.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+    <button class="btn ghost small" type="button" data-show="${i}">Show the ${x.frames.length} packet${x.frames.length > 1 ? 's' : ''}</button></article>`).join('')}</div>`;
+}
+$('#v-ins').addEventListener('click', e => {
+  const s = e.target.closest('[data-show]');
+  if (s) { const x = cap.insights[+s.dataset.show]; setFilter(`frame.number in {${[...new Set(x.frames)].join(' ')}}`); return; }
+  const r = e.target.closest('[data-rv]');
+  if (r) {
+    const [i, j] = r.dataset.rv.split('-').map(Number), c = cap.insights[i].creds[j], span = document.querySelector(`[data-pw="${i}-${j}"]`);
+    const shown = r.textContent === 'Hide'; span.textContent = shown ? c.masked : c.secret; r.textContent = shown ? 'Reveal' : 'Hide';
+  }
+});
+
+/* ---------- conversations ---------- */
+function split(addr) { const i = addr.lastIndexOf(':'); return [addr.slice(0, i), addr.slice(i + 1)]; }
+function convFilter(c) {
+  if (c.kind === 'TCP' || c.kind === 'UDP') {
+    const [ia, pa] = split(c.a), [ib, pb] = split(c.b), t = c.kind.toLowerCase();
+    return `ip.addr==${ia} && ip.addr==${ib} && ${t}.port==${pa} && ${t}.port==${pb}`;
+  }
+  return `frame.number in {${c.frames.slice(0, 5000).join(' ')}}`;
+}
+function renderConvs() {
+  const cols = [['kind', 'Type'], ['a', 'Address A'], ['b', 'Address B'], ['pkts', 'Packets', 1], ['bytes', 'Bytes', 1], ['ab', 'A → B', 1], ['ba', 'B → A', 1], ['dur', 'Duration', 1]];
+  const rows = cap.convs.map(c => ({ ...c, dur: c.end - c.start })).sort((x, y) => { const a = x[sortK], b = y[sortK]; return (typeof a === 'number' ? a - b : String(a).localeCompare(String(b))) * sortD; });
+  const shown = rows.slice(0, 2000);
+  $('#v-cv').innerHTML = `<p class="chip" style="margin:0 0 10px;white-space:normal">Every pair of endpoints that exchanged traffic. Select a row to see its packets.${rows.length > 2000 ? ` Showing the top 2,000 of ${rows.length.toLocaleString()}.` : ''}</p>
+  <div class="scroll"><table class="conv num"><thead><tr>${cols.map(([k, l, n]) => `<th class="${n ? 'n' : ''}" aria-sort="${sortK === k ? (sortD > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" data-sort="${k}">${l}${sortK === k ? (sortD > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead>
+  <tbody>${shown.map(c => `<tr tabindex="0" data-c="${c.id}"><td>${esc(c.kind)}</td><td>${esc(c.a)}</td><td>${esc(c.b)}</td><td class="n">${c.pkts.toLocaleString()}</td><td class="n">${fmtB(c.bytes)}</td><td class="n">${fmtB(c.ab)}</td><td class="n">${fmtB(c.ba)}</td><td class="n">${fmtDur(c.dur)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+$('#v-cv').addEventListener('click', e => {
+  const s = e.target.closest('[data-sort]');
+  if (s) { const k = s.dataset.sort; if (sortK === k) sortD = -sortD; else { sortK = k; sortD = ['kind', 'a', 'b'].includes(k) ? 1 : -1; } renderConvs(); return; }
+  const r = e.target.closest('tr[data-c]'); if (r) setFilter(convFilter(cap.convs[+r.dataset.c]));
+});
+$('#v-cv').addEventListener('keydown', e => { if (e.key === 'Enter') { const r = e.target.closest('tr[data-c]'); if (r) setFilter(convFilter(cap.convs[+r.dataset.c])); } });
+
+/* ---------- statistics ---------- */
+function renderStats() {
+  const st = cap.stats, mp = st.protocols[0] ? st.protocols[0].pkts : 1, top = st.hosts.slice(0, 10), mh = top[0] ? top[0].tx + top[0].rx : 1;
+  $('#v-st').innerHTML = `<div class="sgrid">
+   <div class="box"><h3>Traffic over time</h3><div class="legend"><span><i style="background:var(--pr)"></i>Packets</span><span><i style="background:var(--cr)"></i>Packets in a finding</span></div><div class="fig" id="tfig"><svg id="tchart" aria-label="Packets over time"></svg></div></div>
+   <div class="box"><h3>Protocols</h3><div class="bars">${st.protocols.slice(0, 12).map(p => `<div class="bar"><span class="k">${esc(p.name)}</span><span class="t"><i style="width:${(p.pkts / mp * 100).toFixed(1)}%"></i></span><span class="v">${p.pkts.toLocaleString()} · ${(p.pkts / cap.packets.length * 100).toFixed(1)}%</span></div>`).join('')}</div></div>
+   <div class="box"><h3>Top talkers</h3><div class="legend"><span><i style="background:var(--pr)"></i>Sent</span><span><i style="background:color-mix(in srgb,var(--pr) 45%,var(--bg))"></i>Received</span></div><div class="bars">${top.map(h => `<div class="bar"><span class="k" title="${esc(h.ip)}">${esc(h.ip)}</span><span class="t"><i style="width:${(h.tx / mh * 100).toFixed(1)}%"></i><i style="width:${(h.rx / mh * 100).toFixed(1)}%"></i></span><span class="v">${fmtB(h.tx + h.rx)}</span></div>`).join('') || '<p>No IP traffic.</p>'}</div></div>
+  </div>`;
+  const fig = $('#tfig'); chartRO.disconnect(); chartRO.observe(fig);
+}
+function drawChart() {
+  const s = $('#tchart'); if (!s || !cap) return;
+  const W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
+  const n = Math.max(8, Math.min(90, Math.floor(W / 9))), dur = cap.duration || 1, b = new Array(n).fill(0), f = new Array(n).fill(0);
+  for (const p of cap.packets) { const k = Math.min(n - 1, Math.floor(p.rel / dur * n)); b[k]++; if (p.flag) f[k]++; }
+  const mx = Math.max(1, ...b), L = 40, R = 8, T = 10, B = 26, ih = H - T - B, bw = (W - L - R) / n;
+  let g = '';
+  for (const t of [0, .5, 1]) { const y = T + ih - t * ih; g += `<line class="g" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(mx * t)}</text>`; }
+  b.forEach((v, k) => { if (!v) return; const x = L + k * bw + .5, w = Math.max(1, bw - 1.5), h = v / mx * ih, hf = f[k] / mx * ih; g += `<rect class="b" x="${x}" y="${T + ih - h}" width="${w}" height="${h}"/>`; if (hf) g += `<rect class="bf" x="${x}" y="${T + ih - hf}" width="${w}" height="${hf}"/>`; });
+  g += `<text x="${L}" y="${H - 6}">0 s</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDur(dur)}</text>`;
+  s.innerHTML = g;
+}
+const chartRO = new ResizeObserver(drawChart);
+
+/* ---------- AI explanation ---------- */
+const MODEL = 'claude-sonnet-5-5';
+const INSTR = `You are a senior network security analyst. Explain a packet capture to a technically curious reader who is not a networking expert. Use only the digest below; say so when the data cannot answer something. Never guess or print passwords.
+Answer in Markdown with these sections, under 380 words in total:
+### In one sentence
+### What happened
+(a short timeline as bullets, with times in seconds)
+### Security concerns
+(ranked, most serious first; name the hosts involved; say "none found" if so)
+### What to do next
+(concrete steps, most important first)
+### Limits of this analysis`;
+let msgs = [], digest = '', busy = false, sampleFn, apiKey = '';
+try { apiKey = sessionStorage.getItem('ps-key') || ''; } catch (e) { }
+async function provider() {
+  if (sampleFn === undefined) {
+    sampleFn = null;
+    try { if (window.claude && window.claude.use) sampleFn = await window.claude.use('sample'); } catch (e) { sampleFn = null; }
+  }
+  return sampleFn ? 'claude' : 'key';
+}
+function resetAI() {
+  msgs = []; digest = Core.summarize(cap, fname);
+  $('#aisent').textContent = INSTR + '\n\n---\n' + digest;
+  $('#aiout').innerHTML = ''; $('#aigo').textContent = 'Explain this capture'; $('#aiask').hidden = true;
+  provider().then(m => { $('#keybox').hidden = !(m === 'key' && !apiKey); });
+}
+function md(t) {
+  const inl = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  let h = '', list = '';
+  const close = () => { if (list) { h += `</${list}>`; list = ''; } };
+  for (const raw of t.split('\n')) {
+    const ln = raw.trimEnd(); let m;
+    if (m = ln.match(/^#{1,4}\s+(.*)/)) { close(); h += `<h4>${inl(m[1])}</h4>`; }
+    else if (m = ln.match(/^\s*[-*•]\s+(.*)/)) { if (list !== 'ul') { close(); h += '<ul>'; list = 'ul'; } h += `<li>${inl(m[1])}</li>`; }
+    else if (m = ln.match(/^\s*\d+[.)]\s+(.*)/)) { if (list !== 'ol') { close(); h += '<ol>'; list = 'ol'; } h += `<li>${inl(m[1])}</li>`; }
+    else if (!ln.trim()) close();
+    else { close(); h += `<p>${inl(ln)}</p>`; }
+  }
+  close(); return h;
+}
+async function callAPI(messages, onText) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: MODEL, max_tokens: 1500, stream: true, messages }) });
+  if (!r.ok) {
+    let msg = `The API answered ${r.status}.`;
+    try { const j = await r.json(); msg = j.error && j.error.message || msg; } catch (e) { }
+    if (r.status === 401) { apiKey = ''; try { sessionStorage.removeItem('ps-key'); } catch (e) { } $('#keybox').hidden = false; msg = 'That API key was rejected. Check it and try again.'; }
+    throw new Error(msg);
+  }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', text = '';
+  for (;;) {
+    const { value, done } = await rd.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i; while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      try { const ev = JSON.parse(line.slice(5)); if (ev.type === 'content_block_delta' && ev.delta.text) { text += ev.delta.text; onText(text); } if (ev.type === 'error') throw new Error(ev.error.message); } catch (e) { if (e instanceof SyntaxError) continue; throw e; }
+    }
+  }
+  return text;
+}
+async function ask(prompt, label) {
+  if (busy || !cap) return;
+  const mode = await provider();
+  if (mode === 'key' && !apiKey) { $('#keybox').hidden = false; $('#apikey').focus(); return; }
+  busy = true; $('#aigo').disabled = true;
+  const out = $('#aiout');
+  if (label) { const q = document.createElement('div'); q.className = 'turn q'; q.textContent = label; out.appendChild(q); }
+  const a = document.createElement('div'); a.className = 'turn md'; a.innerHTML = '<p class="dots">Reading the capture</p>'; out.appendChild(a);
+  a.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const content = msgs.length ? prompt : `${INSTR}\n\n${prompt ? 'Then also answer this: ' + prompt + '\n\n' : ''}DIGEST:\n${digest}`;
+  const next = [...msgs, { role: 'user', content }];
+  let pend = 0, latest = '';
+  const paint = t => { latest = t; if (!pend) pend = requestAnimationFrame(() => { pend = 0; a.innerHTML = md(latest); }); };
+  try {
+    let text;
+    if (mode === 'claude') { const r = await sampleFn(next, { onText: ({ text }) => paint(text), modelTier: 'default', cache: false }); text = r.text; }
+    else text = await callAPI(next, paint);
+    if (pend) cancelAnimationFrame(pend), pend = 0;
+    a.innerHTML = md(text || 'No answer came back. Try again.');
+    msgs = [...next, { role: 'assistant', content: text }];
+    $('#aigo').textContent = 'Explain again from scratch'; $('#aiask').hidden = false;
+  } catch (e) {
+    a.className = 'turn err';
+    a.textContent = e && e.code === 'not_granted' ? 'AI is not available in this view.' : e && e.code === 'rate_limited' ? 'Too many requests right now. Wait a minute and try again.' : (e && e.message) || 'Something went wrong talking to the AI.';
+  } finally { busy = false; $('#aigo').disabled = false; }
+}
+$('#aigo').addEventListener('click', () => { if (msgs.length) { msgs = []; $('#aiout').innerHTML = ''; } ask('', ''); });
+$('#aiask').addEventListener('submit', e => { e.preventDefault(); const q = $('#aiq').value.trim(); if (!q) return; $('#aiq').value = ''; ask(q, q); });
+$('#keyform').addEventListener('submit', e => {
+  e.preventDefault(); const k = $('#apikey').value.trim(); if (!k) return;
+  apiKey = k; $('#apikey').value = '';
+  if ($('#keymem').checked) { try { sessionStorage.setItem('ps-key', k); } catch (e) { } }
+  $('#keybox').hidden = true; ask('', '');
+});
+
+/* ---------- tabs, filter form, files ---------- */
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === t));
+  ['ins', 'pk', 'cv', 'st', 'ai'].forEach(k => $('#v-' + k).hidden = k !== t);
+  if (t === 'pk') drawRows();
+  if (t === 'st') drawChart();
+}
+document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) setTab(b.dataset.v); });
+$('#fform').addEventListener('submit', e => { e.preventDefault(); if (applyFilter($('#filter').value) && tab !== 'pk') setTab('pk'); });
+$('#fclear').addEventListener('click', () => { $('#filter').value = ''; applyFilter(''); });
+$('#ex').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) setFilter(b.dataset.f); });
+$('#file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
+$('#demo').addEventListener('click', loadDemo); $('#demo2').addEventListener('click', loadDemo);
+let dragN = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragN++; document.body.classList.add('drag'); });
+window.addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; document.body.classList.remove('drag'); } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => { e.preventDefault(); dragN = 0; document.body.classList.remove('drag'); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
+}
+</script>
+</body>
+</html>
