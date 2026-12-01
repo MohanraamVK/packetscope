@@ -96,7 +96,7 @@ const Core = (() => {
 
   function dissect(r, i) {
     const d = r.data;
-    const p = { no: i + 1, ts: r.ts, len: r.len, data: d, layers: [], protos: new Set(['frame']), src: '', dst: '', proto: '', info: '', f: {}, creds: [] };
+    const p = { no: i + 1, ts: r.ts, len: r.len, link: r.link, data: d, layers: [], protos: new Set(['frame']), src: '', dst: '', proto: '', info: '', f: {}, creds: [] };
     put(p, 'frame.number', p.no); put(p, 'frame.len', r.len);
     p.layers.push({ name: 'Frame', title: `Frame ${p.no}: ${r.len} bytes on wire, ${d.length} bytes captured`, off: 0, len: d.length,
       fields: [F('Arrival time', r.ts ? new Date(r.ts * 1000).toISOString().replace('T', ' ').replace('Z', ' UTC') : 'unknown', 0, 0),
@@ -447,8 +447,11 @@ const Core = (() => {
     const t = p.tcp ? 'tcp' : 'udp', x = p.tcp || p.udp, a = `${p.ip.src}:${x.sp}`, b = `${p.ip.dst}:${x.dp}`;
     return a < b ? `${t}|${a}|${b}` : `${t}|${b}|${a}`;
   }
-  function analyze(raw) {
-    const packets = raw.map(dissect);
+  /* onProgress(done, total, stage) is optional; the worker uses it for its progress bar. */
+  function analyze(raw, onProgress) {
+    const n = raw.length, packets = new Array(n), step = Math.max(2000, Math.ceil(n / 100));
+    for (let i = 0; i < n; i++) { packets[i] = dissect(raw[i], i); if (onProgress && i % step === 0) onProgress(i, n, 'Decoding packets'); }
+    if (onProgress) onProgress(n, n, 'Looking for attacks');
     const t0 = packets.length ? packets[0].ts : 0;
     const convs = new Map(), streams = [], tcpState = new Map();
     for (const p of packets) {
@@ -465,7 +468,7 @@ const Core = (() => {
         c.pkts++; c.bytes += p.len; c.end = p.rel; c.frames.push(p.no);
         const fromA = p.ip && (p.tcp || p.udp) ? `${p.ip.src}:${(p.tcp || p.udp).sp}` === A : (p.ip ? p.ip.src : p.mac.src) === A;
         if (fromA) c.ab += p.len; else c.ba += p.len;
-        p.conv = c.id; p.fromA = fromA;
+        p.conv = c.id; p.fromA = fromA; put(p, 'conv', c.id);
       }
       if (p.tcp) {
         const st = tcpState.get(key) || {}; tcpState.set(key, st);
@@ -482,6 +485,7 @@ const Core = (() => {
     const insights = detect(packets, convList);
     const flagged = new Set(); insights.forEach(x => x.frames.forEach(n => flagged.add(n)));
     packets.forEach(p => { if (flagged.has(p.no)) p.flag = true; });
+    insights.forEach((x, i) => new Set(x.frames).forEach(n => put(packets[n - 1], 'finding', i + 1)));
     return { packets, convs: convList, insights, stats: stats(packets), duration: packets.length ? packets[packets.length - 1].rel : 0 };
   }
 
@@ -661,7 +665,7 @@ const Core = (() => {
   const PROTOS = new Set(['frame', 'eth', 'vlan', 'arp', 'ip', 'ipv6', 'tcp', 'udp', 'icmp', 'icmpv6', 'igmp', 'dns', 'mdns', 'llmnr', 'http', 'tls', 'ftp', 'telnet', 'smtp', 'pop', 'imap', 'dhcp', 'ntp', 'quic', 'ssdp', 'nbns', 'ssh', 'gre', 'esp']);
   const FIELDS = new Set(['frame.number', 'frame.len', 'eth.src', 'eth.dst', 'eth.addr', 'vlan.id', 'arp.src.ip', 'arp.dst.ip', 'arp.opcode', 'ip.src', 'ip.dst', 'ip.addr', 'ip.ttl', 'ip.proto', 'ipv6.src', 'ipv6.dst', 'ipv6.addr',
     'tcp.srcport', 'tcp.dstport', 'tcp.port', 'tcp.len', 'tcp.stream', 'tcp.flags.syn', 'tcp.flags.ack', 'tcp.flags.fin', 'tcp.flags.rst', 'tcp.flags.psh', 'tcp.flags.urg', 'tcp.flags.ece', 'tcp.flags.cwr', 'udp.srcport', 'udp.dstport', 'udp.port', 'port',
-    'icmp.type', 'icmpv6.type', 'dns.qry.name', 'dns.qry.type', 'dns.a', 'dns.flags.response', 'http.host', 'http.request.method', 'http.request.uri', 'http.response.code', 'http.user_agent', 'http.request', 'http.response', 'tls.sni', 'tls.handshake.client_hello']);
+    'icmp.type', 'icmpv6.type', 'dns.qry.name', 'dns.qry.type', 'dns.a', 'dns.flags.response', 'http.host', 'http.request.method', 'http.request.uri', 'http.response.code', 'http.user_agent', 'http.request', 'http.response', 'tls.sni', 'tls.handshake.client_hello', 'conv', 'finding']);
   const ALIAS = { 'tcp.flags.reset': 'tcp.flags.rst', 'ip.host': 'ip.addr', host: 'ip.addr', addr: 'ip.addr', 'frame.no': 'frame.number' };
   function ipNum(s) { const m = s.split('.'); if (m.length !== 4) return null; return m.reduce((a, b) => a * 256 + (+b), 0); }
   function cidrMatch(ip, cidr) { const [net, bits] = cidr.split('/'); const a = ipNum(ip), b = ipNum(net); if (a == null || b == null) return false; const n = +bits; if (n === 0) return true; const sh = 2 ** (32 - n); return Math.floor(a / sh) === Math.floor(b / sh); }
@@ -761,10 +765,17 @@ const Core = (() => {
     const s = L.join('\n');
     return s.length > 14000 ? s.slice(0, 14000) + '\n…(truncated)' : s;
   }
+  /* Packets coming back from the worker have no layer tree (it is the bulk of the
+     memory); rebuild it for the one packet being inspected. */
+  function layersOf(p) {
+    if (!p.layers) p.layers = dissect({ ts: p.ts, len: p.len, data: p.data, link: p.link }, p.no - 1).layers;
+    return p.layers;
+  }
   function packetDigest(p) {
+    layersOf(p);
     return `Packet ${p.no} at ${p.rel.toFixed(4)} s, ${p.len} bytes: ${p.src} -> ${p.dst}, ${p.proto}: ${p.info}\nLayers: ${p.layers.map(l => l.title).join(' | ')}`;
   }
 
-  return { parseCapture, analyze, compile, explain, followStream, portName, mask, isPrivate, summarize, packetDigest };
+  return { parseCapture, analyze, dissect, layersOf, compile, explain, followStream, portName, mask, isPrivate, summarize, packetDigest };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
