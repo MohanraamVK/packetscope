@@ -14,9 +14,15 @@
 - **Display filters:** a small Wireshark-like language with a hand-written recursive-descent parser: `&&`, `||`, `!`, parentheses, `== != > < >= <=`, `contains`, `matches` (regex), `in {…}` sets and CIDR (`ip.addr==10.0.0.0/8`)
 - **Packet inspector:** virtualised packet list (stays fast on large files), layer tree linked both ways to a hex/ASCII view, and a one-line plain-English explanation of every packet
 - **Conversations, Follow TCP stream, Statistics:** protocol mix, top talkers, traffic over time
+- **Background parsing:** a Web Worker parses and analyses the capture and keeps it there; the page only receives the columns it draws and asks the worker for filters, packet details, streams and reports. On a 240,000-packet capture the longest UI freeze drops from 9.6 s to 0.3 s, with a live progress bar and Cancel
+- **PDF report:** one click exports the findings, the AI write-up (if you asked for one), protocols, top talkers and largest conversations as a PDF. The PDF is written byte by byte by a small built-in writer, with no libraries, and passwords are always masked
 - **Explain with AI:** sends a compact digest (hosts, conversations, DNS names, TLS server names, findings, with passwords removed) to Claude and streams back a structured explanation; follow-up questions and "ask about this packet" supported
 
 ![Packet inspector](docs/packets.png)
+
+## PDF report
+
+![First page of a report](docs/report.png)
 
 ## Explain with AI
 
@@ -39,6 +45,9 @@ npm test        # node:test suite for the parser, detectors, filters and AI dige
 
 ```
 src/core.js        parsing, dissection, filters, detection, AI digest (pure JS, no DOM)
+src/engine.js      owns the parsed capture; answers filter / packet / stream / pdf requests
+src/worker.js      Web Worker wrapper around the engine (message protocol)
+src/report.js      dependency-free PDF writer and report layout
 src/app.html       UI: packet list, inspector, findings, stats, AI panel
 scripts/build.mjs  bundles everything into a single self-contained index.html
 scripts/make_demo_pcap.py  builds the demo capture byte by byte
@@ -52,12 +61,12 @@ samples/           demo.pcap and demo.pcapng
 2. `dissect` walks each frame layer by layer and records every field with its **byte offset and length**. That is what links the tree to the hex view.
 3. `analyze` groups packets into conversations, computes relative TCP sequence numbers, and runs the detectors over the whole capture.
 4. `compile` turns a filter string into a predicate over the per-packet field index.
+5. All of this runs in a Web Worker built from a Blob of the same sources. Copying 240k packet objects back to the page would itself freeze it (structured clone took as long as the parse), so the worker keeps the packets and sends only typed arrays plus four newline-joined text columns. Packet layer trees are rebuilt on demand for the one packet being inspected. Without Worker support, the same engine runs on the main thread.
 
 ## Roadmap
 
 - TCP reassembly with out-of-order handling for HTTP bodies spanning segments
-- Web Worker parsing for multi-hundred-MB captures
-- Export findings as a PDF report
+- Streaming parse for captures larger than browser memory
 
 ## License
 
