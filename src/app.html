@@ -165,6 +165,13 @@ foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-
 .sent summary{cursor:pointer;color:var(--mute);font-size:14px;min-height:32px}
 .sent pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);padding:12px;border-radius:8px;max-height:320px;overflow:auto}
 .dots::after{content:"…";animation:blink 1s steps(2) infinite}@keyframes blink{50%{opacity:.2}}
+/* loading overlay */
+.busy{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px;background:color-mix(in srgb,var(--bg) 70%,transparent);backdrop-filter:blur(3px)}
+.bbox{width:min(460px,100%);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px 24px;box-shadow:0 12px 40px rgb(0 0 0/.18)}
+.bbox h3{margin:0 0 12px;font-size:19px}.bbox p{margin:10px 0 14px;color:var(--mute);font:14px "IBM Plex Mono",monospace;min-height:1.4em}
+.pbar{height:10px;border-radius:999px;background:var(--panel2);overflow:hidden}.pbar i{display:block;height:100%;width:0;background:var(--pr);transition:width .2s}
+@media (prefers-reduced-motion:reduce){.pbar i{transition:none}}
+.sum .btn{margin-left:auto}
 [hidden]{display:none!important}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-family:Literata,serif;color:var(--mute)}.stack td:empty{display:none}.hero h1{max-width:none}}
 </style>
@@ -243,7 +250,7 @@ foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-
   <section class="view" id="v-st" hidden></section>
   <section class="view" id="v-ai" hidden>
     <div class="ai">
-      <div class="aihead"><div><h3>Explain this capture with AI</h3><p>Claude reads a short digest of the capture (hosts, conversations, names looked up, and the findings above) and explains what happened. Passwords and packet contents are never sent.</p></div>
+      <div class="aihead"><div><h3>Explain this capture with AI</h3><p>Claude reads a short digest of the capture (hosts, conversations, names looked up, and the findings above) and explains what happened. Passwords and packet contents are never sent. The explanation is added to the PDF report when you download it.</p></div>
         <button class="btn" id="aigo" type="button">Explain this capture</button></div>
       <div class="keybox" id="keybox" hidden>
         <p>On this site the AI runs with your own Anthropic API key. It is kept in this browser tab and sent only to api.anthropic.com. Get one at console.anthropic.com.</p>
@@ -257,13 +264,18 @@ foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-
   </section>
 </main>
 
+<div class="busy" id="busy" hidden><div class="bbox" role="status" aria-live="polite"><h3 id="btitle">Opening capture</h3><div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="pbar"><i id="bfill"></i></div><p id="bsub"></p><button class="btn small ghost" id="bcancel" type="button">Cancel</button></div></div>
+
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle">
   <div class="mbox"><div class="mhead"><h3 id="mtitle"></h3><button class="btn small ghost" id="mcopy" type="button">Copy text</button><button class="btn small" id="mclose" type="button">Close</button></div><div class="mbody" id="mbody"></div></div>
 </div>
 
 <div class="foot">Packetscope reads pcap and pcapng files (Ethernet, Linux cooked, raw IP, loopback) and decodes ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, HTTP, TLS, FTP, SMTP, POP3, IMAP, Telnet and DHCP. The demo capture is synthetic: its addresses and passwords are made up.</div>
 
-<script>/*CORE*/</script>
+<script id="core-js">/*CORE*/</script>
+<script id="report-js">/*REPORT*/</script>
+<script id="engine-js">/*ENGINE*/</script>
+<script type="text/plain" id="worker-js">/*WORKER*/</script>
 <script>
 {
 const DEMO = '__DEMO__';
@@ -271,91 +283,156 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtB = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 const fmtDur = s => s < 1 ? Math.round(s * 1000) + ' ms' : s < 120 ? s.toFixed(2) + ' s' : s < 7200 ? (s / 60).toFixed(1) + ' min' : (s / 3600).toFixed(1) + ' h';
-const show = (txt) => txt.replace(/[^\x20-\x7e\n\t]/g, c => c === '\r' ? '' : '·');
+const show = txt => txt.replace(/[^\x20-\x7e\n\t]/g, c => c === '\r' ? '' : '·');
 const PCLS = { TLS: 'p-tls', QUIC: 'p-tls', SSH: 'p-tls', HTTP: 'p-clear', FTP: 'p-clear', TELNET: 'p-clear', SMTP: 'p-clear', POP: 'p-clear', IMAP: 'p-clear', DNS: 'p-dns', MDNS: 'p-dns', LLMNR: 'p-dns', DHCP: 'p-dns', ARP: 'p-arp' };
 const SEV = { critical: 'Critical', high: 'High', medium: 'Worth a look', info: 'Note' };
 const EXAMPLES = ['dns', 'http', 'tls.sni contains github', 'tcp.flags.syn==1 && tcp.flags.ack==0', 'tcp.port in {80 443}', '!arp && !dns', 'ip.addr==192.168.1.0/24', 'frame.len > 1000'];
 const ROW = 26, HEAD = 30;
-let cap = null, view = [], sel = -1, fname = '', tab = 'ins', sortK = 'bytes', sortD = -1, hx = [], ha = [];
+/* cap holds only what the page draws; the full capture lives in the backend. */
+let cap = null, view = new Int32Array(0), sel = -1, fname = '', tab = 'ins', sortK = 'bytes', sortD = -1, hx = [], ha = [], cur = null;
 const plist = $('#plist'), prows = $('#prows'), pspace = $('#pspace');
 
-function status(msg, bad) { const s = $('#status'); s.textContent = msg; s.className = bad ? 'err' : ''; if (bad && !$('#app').hidden) { $('#fmsg').textContent = msg; $('#fmsg').className = 'fmsg err'; } }
+function status(msg, bad) { const s = $('#status'); s.textContent = msg; s.className = bad ? 'err' : ''; if (!$('#app').hidden && msg) { $('#fmsg').textContent = msg; $('#fmsg').className = 'fmsg' + (bad ? ' err' : ''); } }
 
-function load(ab, name) {
-  status(`Reading ${name} (${fmtB(ab.byteLength)})…`);
-  setTimeout(() => {
+/* ---------- backend: the worker, or the same engine on this thread ---------- */
+function workerBackend() {
+  return new Promise(res => {
+    let w, url, t;
     try {
-      const r = Core.parseCapture(ab);
-      if (!r.packets.length) throw new Error('This capture contains no packets.');
-      cap = Core.analyze(r.packets); cap.format = r.format; cap.truncated = r.truncated; fname = name;
-      start();
-      status('');
-    } catch (e) { status(e.message || 'Could not read this file.', true); }
-  }, 20);
+      const src = ['core-js', 'report-js', 'engine-js', 'worker-js'].map(id => document.getElementById(id).textContent).join('\n;\n');
+      url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      w = new Worker(url);
+    } catch (e) { res(null); return; }
+    const pend = new Map(); let seq = 0, onProgress = null, dead = null;
+    const api = {
+      kind: 'worker',
+      call(op, arg, extra, transfer) {
+        if (dead) return Promise.reject(new Error(dead));
+        return new Promise((ok, no) => { const id = ++seq; pend.set(id, { ok, no }); w.postMessage({ id, op, arg, ...extra }, transfer || []); });
+      },
+      load(buf, name, prog) { onProgress = prog; return api.call('load', null, { buf, name }, [buf]); },
+      close() { dead = 'closed'; w.terminate(); pend.forEach(p => p.no(new Error('Cancelled'))); pend.clear(); },
+    };
+    const ready = ok => { clearTimeout(t); URL.revokeObjectURL(url); if (!ok) { try { w.terminate(); } catch (e) { } res(null); } else res(api); };
+    t = setTimeout(() => ready(false), 4000);
+    w.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'ready') return ready(true);
+      if (m.type === 'progress') { if (onProgress) onProgress(m.done, m.total, m.stage); return; }
+      const p = pend.get(m.id); if (!p) return; pend.delete(m.id);
+      m.ok ? p.ok(m.result) : p.no(new Error(m.error));
+    };
+    w.onerror = e => {
+      if (e.preventDefault) e.preventDefault();
+      if (!dead) { dead = 'The background reader stopped, probably out of memory. Try a smaller capture or split it with editcap.'; pend.forEach(p => p.no(new Error(dead))); pend.clear(); }
+      ready(false);
+    };
+  });
 }
-function openFile(f) { if (!f) return; if (f.size > 600 * 1048576) { status('That file is over 600 MB. Split it with editcap first, so the browser does not run out of memory.', true); return; } f.arrayBuffer().then(ab => load(ab, f.name)).catch(() => status('Could not read that file.', true)); }
+const localBackend = () => ({
+  kind: 'local',
+  call: (op, arg) => new Promise((ok, no) => setTimeout(() => { try { ok(Engine[op](arg)); } catch (e) { no(e); } }, 0)),
+  load: (buf, name) => new Promise((ok, no) => setTimeout(() => { try { ok(Engine.load(buf, name)); } catch (e) { no(e); } }, 40)),
+  close() { },
+});
+let backend = null, job = 0;
+
+function showBusy(on, title, sub, frac) {
+  $('#busy').hidden = !on; if (!on) return;
+  $('#btitle').textContent = title; $('#bsub').textContent = sub || '';
+  const pct = Math.round(Math.max(0, Math.min(1, frac || 0)) * 100);
+  $('#bfill').style.width = pct + '%'; $('#pbar').setAttribute('aria-valuenow', pct);
+}
+async function load(ab, name) {
+  const my = ++job;
+  if (backend) { backend.close(); backend = null; }
+  showBusy(true, `Opening ${name}`, fmtB(ab.byteLength), 0);
+  let be = await workerBackend();
+  if (my !== job) { if (be) be.close(); return; }
+  if (!be) { be = localBackend(); showBusy(true, `Reading ${name}`, 'The page may pause while this runs', .5); }
+  backend = be;
+  try {
+    const r = await be.load(ab, name, (done, total, stage) => { if (my === job) showBusy(true, stage + '…', `${done.toLocaleString()} of ${total.toLocaleString()} packets`, total ? done / total : 0); });
+    if (my !== job) return;
+    showBusy(true, 'Drawing the results…', `${r.n.toLocaleString()} packets`, 1);
+    await new Promise(f => setTimeout(f, 30));
+    if (my !== job) return;
+    r.src = r.src.split('\n'); r.dst = r.dst.split('\n'); r.proto = r.proto.split('\n'); r.info = r.info.split('\n');
+    cap = r; fname = name; showBusy(false); await start(); status('');
+  } catch (e) { if (my === job) { showBusy(false); status(e.message || 'Could not read this file.', true); } }
+}
+$('#bcancel').addEventListener('click', () => { job++; if (backend) { backend.close(); backend = null; cap = null; $('#app').hidden = true; $('#hero').hidden = false; } showBusy(false); status('Cancelled.'); });
+function openFile(f) { if (!f) return; if (f.size > 1024 * 1048576) { status('That file is over 1 GB. Split it with editcap first, so the browser does not run out of memory.', true); return; } f.arrayBuffer().then(ab => load(ab, f.name)).catch(() => status('Could not read that file.', true)); }
 function loadDemo() { const bin = atob(DEMO), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); load(u.buffer, 'demo-home-network.pcap'); }
 
-function start() {
+async function start() {
   $('#hero').hidden = true; $('#app').hidden = false;
   const hosts = cap.stats.hosts.length, bad = cap.insights.filter(x => x.sev === 'critical' || x.sev === 'high').length;
   $('#sum').innerHTML = `<h2>${esc(fname)}</h2>` +
-    `<span class="chip"><b>${cap.packets.length.toLocaleString()}</b> packets</span><span class="chip"><b>${fmtDur(cap.duration)}</b> long</span>` +
+    `<span class="chip"><b>${cap.n.toLocaleString()}</b> packets</span><span class="chip"><b>${fmtDur(cap.duration)}</b> long</span>` +
     `<span class="chip"><b>${hosts}</b> IP addresses</span><span class="chip"><b>${fmtB(cap.stats.bytes)}</b> of traffic</span>` +
     `<span class="chip${bad ? ' bad' : ''}"><b>${cap.insights.length}</b> finding${cap.insights.length === 1 ? '' : 's'}</span>` +
-    `<span class="chip">${esc(cap.format)}${cap.truncated ? ' · file ends mid-packet' : ''}</span>`;
+    `<span class="chip">${esc(cap.format)}${cap.truncated ? ' · file ends mid-packet' : ''}</span>` +
+    `<button class="btn small ghost" id="pdfbtn" type="button">Download PDF report</button>`;
   $('#ex').innerHTML = EXAMPLES.map(x => `<button type="button" data-f="${esc(x)}">${esc(x)}</button>`).join('');
   $('#filter').value = '';
-  applyFilter('');
-  renderInsights(); renderConvs(); renderStats();
+  renderInsights(); renderConvs(); renderStats(); resetAI();
   const ci = $('#c-ins'); ci.textContent = cap.insights.length; ci.className = 'c' + (bad ? ' bad' : '');
   $('#c-cv').textContent = cap.convs.length.toLocaleString();
-  resetAI();
   setTab(cap.insights.length ? 'ins' : 'pk');
   window.scrollTo(0, 0);
+  await applyFilter('');
 }
 
-/* ---------- filtering ---------- */
-function applyFilter(src) {
-  const inp = $('#filter'), msg = $('#fmsg');
-  let fn;
-  try { fn = Core.compile(src); }
-  catch (e) { inp.classList.add('bad'); msg.textContent = e.message; msg.className = 'fmsg err'; return false; }
+/* ---------- filtering (runs in the backend) ---------- */
+let fseq = 0;
+async function applyFilter(src) {
+  const inp = $('#filter'), msg = $('#fmsg'), my = ++fseq;
+  if (src.trim()) { msg.textContent = 'Filtering…'; msg.className = 'fmsg'; }
+  let res;
+  try { res = await backend.call('filter', src); }
+  catch (e) { if (my === fseq) { inp.classList.add('bad'); msg.textContent = e.message; msg.className = 'fmsg err'; } return false; }
+  if (my !== fseq) return false;
   inp.classList.remove('bad');
-  view = []; cap.packets.forEach((p, i) => { if (!fn || fn(p)) view.push(i); });
+  view = res;
   msg.className = 'fmsg';
-  msg.textContent = fn ? `Showing ${view.length.toLocaleString()} of ${cap.packets.length.toLocaleString()} packets` : `${cap.packets.length.toLocaleString()} packets. Red dots mark packets involved in a finding.`;
+  msg.textContent = src.trim() ? `Showing ${view.length.toLocaleString()} of ${cap.n.toLocaleString()} packets` : `${cap.n.toLocaleString()} packets. Red dots mark packets involved in a finding.`;
   $('#c-pk').textContent = view.length.toLocaleString();
   pspace.style.height = (HEAD + view.length * ROW) + 'px'; plist.scrollTop = 0;
-  if (view.length) select(view[0], false); else { sel = -1; drawRows(); $('#plain').textContent = 'No packets match this filter.'; $('#tree').innerHTML = ''; $('#hex').innerHTML = ''; }
+  if (view.length) select(view[0], false); else { sel = -1; cur = null; drawRows(); $('#plain').textContent = 'No packets match this filter.'; $('#tree').innerHTML = ''; $('#hex').innerHTML = ''; }
   return true;
 }
-function setFilter(f) { $('#filter').value = f; if (applyFilter(f)) setTab('pk'); }
+async function setFilter(f) { $('#filter').value = f; if (await applyFilter(f)) setTab('pk'); }
 
-/* ---------- packet list ---------- */
+/* ---------- packet list (virtualised) ---------- */
 function drawRows() {
+  if (!cap) return;
   const top = plist.scrollTop, h = plist.clientHeight || 400;
   const a = Math.max(0, Math.floor((top - HEAD) / ROW) - 6), b = Math.min(view.length, Math.ceil((top + h) / ROW) + 6);
   let s = '';
   for (let i = a; i < b; i++) {
-    const k = view[i], p = cap.packets[k];
-    s += `<div class="prow ${PCLS[p.proto] || ''}${p.flag ? ' flag' : ''}${k === sel ? ' sel' : ''}" style="top:${HEAD + i * ROW}px" data-k="${i}"><span class="n">${p.no}</span><span>${p.rel.toFixed(6)}</span><span>${esc(p.src)}</span><span>${esc(p.dst)}</span><span><b class="pp">${esc(p.proto)}</b></span><span class="r">${p.len}</span><span>${esc(p.info)}</span></div>`;
+    const k = view[i], pr = cap.proto[k];
+    s += `<div class="prow ${PCLS[pr] || ''}${cap.flag[k] ? ' flag' : ''}${k === sel ? ' sel' : ''}" style="top:${HEAD + i * ROW}px" data-k="${i}"><span class="n">${k + 1}</span><span>${cap.rel[k].toFixed(6)}</span><span>${esc(cap.src[k])}</span><span>${esc(cap.dst[k])}</span><span><b class="pp">${esc(pr)}</b></span><span class="r">${cap.len[k]}</span><span>${esc(cap.info[k])}</span></div>`;
   }
   prows.innerHTML = s;
 }
 let raf = 0;
 plist.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawRows(); }); });
 prows.addEventListener('click', e => { const r = e.target.closest('.prow'); if (r) { select(view[+r.dataset.k], false); plist.focus({ preventScroll: true }); } });
+function posOf(k) { let lo = 0, hi = view.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (view[m] === k) return m; if (view[m] < k) lo = m + 1; else hi = m - 1; } return -1; }
 plist.addEventListener('keydown', e => {
   if (!view.length) return;
-  const pos = view.indexOf(sel), step = { ArrowDown: 1, ArrowUp: -1, PageDown: 15, PageUp: -15, Home: -1e9, End: 1e9 }[e.key];
+  const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 15, PageUp: -15, Home: -1e9, End: 1e9 }[e.key];
   if (step == null) return; e.preventDefault();
-  select(view[Math.max(0, Math.min(view.length - 1, pos + step))], true);
+  select(view[Math.max(0, Math.min(view.length - 1, posOf(sel) + step))], true);
 });
-function select(k, scroll) {
+let pseq = 0;
+async function select(k, scroll) {
   sel = k;
-  if (scroll) { const i = view.indexOf(k), y = HEAD + i * ROW; if (y < plist.scrollTop + HEAD) plist.scrollTop = y - HEAD; else if (y + ROW > plist.scrollTop + plist.clientHeight) plist.scrollTop = y + ROW - plist.clientHeight; }
-  drawRows(); detail(cap.packets[k]);
+  if (scroll) { const i = posOf(k), y = HEAD + i * ROW; if (y < plist.scrollTop + HEAD) plist.scrollTop = y - HEAD; else if (y + ROW > plist.scrollTop + plist.clientHeight) plist.scrollTop = y + ROW - plist.clientHeight; }
+  drawRows();
+  const my = ++pseq;
+  try { const p = await backend.call('packet', k); if (my === pseq && p) detail(p); } catch (e) { if (my === pseq) $('#plain').textContent = e.message; }
 }
 
 /* ---------- details + bytes ---------- */
@@ -364,14 +441,14 @@ function fld(f) {
   return f.kids ? `<details><summary class="fl" data-o="${f.off}" data-l="${f.len}">${lab}</summary>${f.kids.map(fld).join('')}</details>` : `<div class="fl" data-o="${f.off}" data-l="${f.len}">${lab}</div>`;
 }
 function detail(p) {
-  const pl = $('#plain'), risky = p.creds.length || p.flag;
-  pl.className = 'plain' + (risky ? ' bad' : '');
+  cur = p;
+  const pl = $('#plain');
+  pl.className = 'plain' + (p.risky || p.flag ? ' bad' : '');
   let acts = '';
-  if (p.tcp) acts += `<button class="btn small ghost" type="button" data-act="follow">Follow TCP stream</button>`;
+  if (p.isTcp) acts += `<button class="btn small ghost" type="button" data-act="follow">Follow TCP stream</button>`;
   if (p.conv != null) acts += `<button class="btn small ghost" type="button" data-act="conv">Show this conversation</button>`;
   acts += `<button class="btn small ghost" type="button" data-act="ai">Ask AI about this packet</button>`;
-  const why = p.flag ? cap.insights.filter(x => x.frames.includes(p.no)).map(x => x.title) : [];
-  pl.innerHTML = `<small>Packet ${p.no} in plain English</small>${esc(Core.explain(p))}${why.length ? `<small style="margin-top:6px">Part of: ${esc(why.join(' · '))}</small>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}`;
+  pl.innerHTML = `<small>Packet ${p.no} in plain English</small>${esc(p.explain)}${p.findings.length ? `<small style="margin-top:6px">Part of: ${esc(p.findings.join(' · '))}</small>` : ''}<div class="acts">${acts}</div>`;
   const n = p.layers.length;
   $('#tree').innerHTML = p.layers.map((L, i) => `<details class="layer"${i >= n - 2 || n < 4 ? ' open' : ''}><summary data-o="${L.off}" data-l="${L.len}">${esc(L.title)}</summary>${L.fields.map(fld).join('')}</details>`).join('');
   const d = p.data, lim = Math.min(d.length, 65536); let s = '';
@@ -401,20 +478,20 @@ $('#hex').addEventListener('click', e => {
   if (best) { let p = best.parentElement; while (p && p.id !== 'tree') { if (p.tagName === 'DETAILS') p.open = true; p = p.parentElement; } mark(best); best.scrollIntoView({ block: 'nearest' }); }
 });
 $('#plain').addEventListener('click', e => {
-  const a = e.target.closest('[data-act]'); if (!a || sel < 0) return;
-  const p = cap.packets[sel];
+  const a = e.target.closest('[data-act]'); if (!a || !cur) return;
+  const p = cur;
   if (a.dataset.act === 'follow') follow(p);
   if (a.dataset.act === 'conv') setFilter(convFilter(cap.convs[p.conv]));
-  if (a.dataset.act === 'ai') { setTab('ai'); ask(`Explain packet ${p.no} in the context of this capture: what it is, why it was sent, and whether it is suspicious.\n\n${Core.packetDigest(p)}`, `What is packet ${p.no}?`); }
+  if (a.dataset.act === 'ai') { setTab('ai'); ask(`Explain packet ${p.no} in the context of this capture: what it is, why it was sent, and whether it is suspicious.\n\n${p.digest}`, `What is packet ${p.no}?`); }
 });
 
 /* ---------- follow stream ---------- */
 let streamText = '';
-function follow(p) {
-  const segs = Core.followStream(cap, p.conv), c = cap.convs[p.conv];
-  $('#mtitle').textContent = `TCP stream ${p.stream}: ${c.a} ⇄ ${c.b}`;
+async function follow(p) {
+  let r; try { r = await backend.call('stream', p.conv); } catch (e) { return; }
+  $('#mtitle').textContent = `TCP stream ${r.stream}: ${r.a} ⇄ ${r.b}`;
   let total = 0; const parts = [];
-  for (const s of segs) { if (total > 300000) break; const t = show(s.text).slice(0, 300000 - total); total += t.length; parts.push({ ...s, t }); }
+  for (const s of r.segs) { if (total > 300000) break; const t = show(s.text).slice(0, 300000 - total); total += t.length; parts.push({ ...s, t }); }
   streamText = parts.map(s => `--- ${s.from}\n${s.t}`).join('\n');
   $('#mbody').innerHTML = parts.length ? parts.map(s => `<div class="seg ${s.dir}"><span class="who">${esc(s.from)} sent:</span><pre>${esc(s.t)}</pre></div>`).join('') + (total > 300000 ? '<p>Stream shortened for display.</p>' : '')
     : '<p>No data was sent in this connection, only handshake and control packets.</p>';
@@ -437,11 +514,11 @@ function renderInsights() {
     <div class="two"><div><h4>Why it matters</h4><p>${esc(x.why)}</p></div><div><h4>What to do</h4><p>${esc(x.todo)}</p></div></div>
     ${x.creds ? `<div class="creds"><table class="stack"><thead><tr><th>Service</th><th>Server</th><th>Username</th><th>Password</th></tr></thead><tbody>${x.creds.map((c, j) => `<tr><td>${esc(c.proto)}${c.where ? ' ' + esc(c.where) : ''}</td><td>${esc(c.host || '')}</td><td>${esc(c.user || '(not captured)')}</td><td><span data-pw="${i}-${j}">${esc(c.masked || '(not captured)')}</span>${c.secret ? `<button class="reveal" type="button" data-rv="${i}-${j}">Reveal</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${x.evidence.length ? `<ul>${x.evidence.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
-    <button class="btn ghost small" type="button" data-show="${i}">Show the ${x.frames.length} packet${x.frames.length > 1 ? 's' : ''}</button></article>`).join('')}</div>`;
+    <button class="btn ghost small" type="button" data-show="${i}">Show the ${x.nframes.toLocaleString()} packet${x.nframes > 1 ? 's' : ''}</button></article>`).join('')}</div>`;
 }
 $('#v-ins').addEventListener('click', e => {
   const s = e.target.closest('[data-show]');
-  if (s) { const x = cap.insights[+s.dataset.show]; setFilter(`frame.number in {${[...new Set(x.frames)].join(' ')}}`); return; }
+  if (s) { setFilter(`finding==${+s.dataset.show + 1}`); return; }
   const r = e.target.closest('[data-rv]');
   if (r) {
     const [i, j] = r.dataset.rv.split('-').map(Number), c = cap.insights[i].creds[j], span = document.querySelector(`[data-pw="${i}-${j}"]`);
@@ -456,7 +533,7 @@ function convFilter(c) {
     const [ia, pa] = split(c.a), [ib, pb] = split(c.b), t = c.kind.toLowerCase();
     return `ip.addr==${ia} && ip.addr==${ib} && ${t}.port==${pa} && ${t}.port==${pb}`;
   }
-  return `frame.number in {${c.frames.slice(0, 5000).join(' ')}}`;
+  return `conv==${c.id}`;
 }
 function renderConvs() {
   const cols = [['kind', 'Type'], ['a', 'Address A'], ['b', 'Address B'], ['pkts', 'Packets', 1], ['bytes', 'Bytes', 1], ['ab', 'A → B', 1], ['ba', 'B → A', 1], ['dur', 'Duration', 1]];
@@ -478,19 +555,19 @@ function renderStats() {
   const st = cap.stats, mp = st.protocols[0] ? st.protocols[0].pkts : 1, top = st.hosts.slice(0, 10), mh = top[0] ? top[0].tx + top[0].rx : 1;
   $('#v-st').innerHTML = `<div class="sgrid">
    <div class="box"><h3>Traffic over time</h3><div class="legend"><span><i style="background:var(--pr)"></i>Packets</span><span><i style="background:var(--cr)"></i>Packets in a finding</span></div><div class="fig" id="tfig"><svg id="tchart" aria-label="Packets over time"></svg></div></div>
-   <div class="box"><h3>Protocols</h3><div class="bars">${st.protocols.slice(0, 12).map(p => `<div class="bar"><span class="k">${esc(p.name)}</span><span class="t"><i style="width:${(p.pkts / mp * 100).toFixed(1)}%"></i></span><span class="v">${p.pkts.toLocaleString()} · ${(p.pkts / cap.packets.length * 100).toFixed(1)}%</span></div>`).join('')}</div></div>
+   <div class="box"><h3>Protocols</h3><div class="bars">${st.protocols.slice(0, 12).map(p => `<div class="bar"><span class="k">${esc(p.name)}</span><span class="t"><i style="width:${(p.pkts / mp * 100).toFixed(1)}%"></i></span><span class="v">${p.pkts.toLocaleString()} · ${(p.pkts / cap.n * 100).toFixed(1)}%</span></div>`).join('')}</div></div>
    <div class="box"><h3>Top talkers</h3><div class="legend"><span><i style="background:var(--pr)"></i>Sent</span><span><i style="background:color-mix(in srgb,var(--pr) 45%,var(--bg))"></i>Received</span></div><div class="bars">${top.map(h => `<div class="bar"><span class="k" title="${esc(h.ip)}">${esc(h.ip)}</span><span class="t"><i style="width:${(h.tx / mh * 100).toFixed(1)}%"></i><i style="width:${(h.rx / mh * 100).toFixed(1)}%"></i></span><span class="v">${fmtB(h.tx + h.rx)}</span></div>`).join('') || '<p>No IP traffic.</p>'}</div></div>
   </div>`;
-  const fig = $('#tfig'); chartRO.disconnect(); chartRO.observe(fig);
+  chartRO.disconnect(); chartRO.observe($('#tfig'));
 }
 function drawChart() {
   const s = $('#tchart'); if (!s || !cap) return;
   const W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
   const n = Math.max(8, Math.min(90, Math.floor(W / 9))), dur = cap.duration || 1, b = new Array(n).fill(0), f = new Array(n).fill(0);
-  for (const p of cap.packets) { const k = Math.min(n - 1, Math.floor(p.rel / dur * n)); b[k]++; if (p.flag) f[k]++; }
-  const mx = Math.max(1, ...b), L = 40, R = 8, T = 10, B = 26, ih = H - T - B, bw = (W - L - R) / n;
+  for (let i = 0; i < cap.n; i++) { const k = Math.min(n - 1, Math.floor(cap.rel[i] / dur * n)); b[k]++; if (cap.flag[i]) f[k]++; }
+  const mx = Math.max(1, ...b), L = 48, R = 8, T = 10, B = 26, ih = H - T - B, bw = (W - L - R) / n;
   let g = '';
-  for (const t of [0, .5, 1]) { const y = T + ih - t * ih; g += `<line class="g" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(mx * t)}</text>`; }
+  for (const t of [0, .5, 1]) { const y = T + ih - t * ih; g += `<line class="g" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(mx * t).toLocaleString()}</text>`; }
   b.forEach((v, k) => { if (!v) return; const x = L + k * bw + .5, w = Math.max(1, bw - 1.5), h = v / mx * ih, hf = f[k] / mx * ih; g += `<rect class="b" x="${x}" y="${T + ih - h}" width="${w}" height="${h}"/>`; if (hf) g += `<rect class="bf" x="${x}" y="${T + ih - hf}" width="${w}" height="${hf}"/>`; });
   g += `<text x="${L}" y="${H - 6}">0 s</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDur(dur)}</text>`;
   s.innerHTML = g;
@@ -509,7 +586,7 @@ Answer in Markdown with these sections, under 380 words in total:
 ### What to do next
 (concrete steps, most important first)
 ### Limits of this analysis`;
-let msgs = [], digest = '', busy = false, sampleFn, apiKey = '';
+let msgs = [], digest = '', aiBusy = false, sampleFn, apiKey = '';
 try { apiKey = sessionStorage.getItem('ps-key') || ''; } catch (e) { }
 async function provider() {
   if (sampleFn === undefined) {
@@ -519,7 +596,7 @@ async function provider() {
   return sampleFn ? 'claude' : 'key';
 }
 function resetAI() {
-  msgs = []; digest = Core.summarize(cap, fname);
+  msgs = []; digest = cap.digest;
   $('#aisent').textContent = INSTR + '\n\n---\n' + digest;
   $('#aiout').innerHTML = ''; $('#aigo').textContent = 'Explain this capture'; $('#aiask').hidden = true;
   provider().then(m => { $('#keybox').hidden = !(m === 'key' && !apiKey); });
@@ -561,10 +638,10 @@ async function callAPI(messages, onText) {
   return text;
 }
 async function ask(prompt, label) {
-  if (busy || !cap) return;
+  if (aiBusy || !cap) return;
   const mode = await provider();
   if (mode === 'key' && !apiKey) { $('#keybox').hidden = false; $('#apikey').focus(); return; }
-  busy = true; $('#aigo').disabled = true;
+  aiBusy = true; $('#aigo').disabled = true;
   const out = $('#aiout');
   if (label) { const q = document.createElement('div'); q.className = 'turn q'; q.textContent = label; out.appendChild(q); }
   const a = document.createElement('div'); a.className = 'turn md'; a.innerHTML = '<p class="dots">Reading the capture</p>'; out.appendChild(a);
@@ -584,7 +661,7 @@ async function ask(prompt, label) {
   } catch (e) {
     a.className = 'turn err';
     a.textContent = e && e.code === 'not_granted' ? 'AI is not available in this view.' : e && e.code === 'rate_limited' ? 'Too many requests right now. Wait a minute and try again.' : (e && e.message) || 'Something went wrong talking to the AI.';
-  } finally { busy = false; $('#aigo').disabled = false; }
+  } finally { aiBusy = false; $('#aigo').disabled = false; }
 }
 $('#aigo').addEventListener('click', () => { if (msgs.length) { msgs = []; $('#aiout').innerHTML = ''; } ask('', ''); });
 $('#aiask').addEventListener('submit', e => { e.preventDefault(); const q = $('#aiq').value.trim(); if (!q) return; $('#aiq').value = ''; ask(q, q); });
@@ -595,6 +672,30 @@ $('#keyform').addEventListener('submit', e => {
   $('#keybox').hidden = true; ask('', '');
 });
 
+/* ---------- PDF report (built in the backend) ---------- */
+let dlP = null;
+const downloadsNS = () => dlP || (dlP = window.claude && window.claude.use ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null));
+downloadsNS();
+function flash(b, t) { b.textContent = t; clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = 'Download PDF report'; }, 2200); }
+async function savePDF(btn) {
+  btn.textContent = 'Building PDF…';
+  let bytes;
+  try { bytes = await backend.call('pdf', msgs.length > 1 ? msgs[1].content : ''); }
+  catch (e) { flash(btn, 'Could not build the PDF'); return; }
+  const filename = (fname.replace(/\.[^.]+$/, '') || 'capture') + '-report.pdf', blob = new Blob([bytes], { type: 'application/pdf' });
+  const dl = await downloadsNS();
+  if (dl) {
+    try { await dl.save({ filename, data: blob }); flash(btn, 'Saved'); }
+    catch (e) { flash(btn, e && e.code === 'declined' ? 'Download cancelled' : e && e.code === 'rate_limited' ? 'Try again in a moment' : 'Download not available here'); }
+    return;
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  flash(btn, 'Downloaded');
+}
+$('#sum').addEventListener('click', e => { const b = e.target.closest('#pdfbtn'); if (b && cap) savePDF(b); });
+
 /* ---------- tabs, filter form, files ---------- */
 function setTab(t) {
   tab = t;
@@ -604,7 +705,7 @@ function setTab(t) {
   if (t === 'st') drawChart();
 }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) setTab(b.dataset.v); });
-$('#fform').addEventListener('submit', e => { e.preventDefault(); if (applyFilter($('#filter').value) && tab !== 'pk') setTab('pk'); });
+$('#fform').addEventListener('submit', async e => { e.preventDefault(); if (await applyFilter($('#filter').value) && tab !== 'pk') setTab('pk'); });
 $('#fclear').addEventListener('click', () => { $('#filter').value = ''; applyFilter(''); });
 $('#ex').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) setFilter(b.dataset.f); });
 $('#file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });

@@ -165,6 +165,13 @@ foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-
 .sent summary{cursor:pointer;color:var(--mute);font-size:14px;min-height:32px}
 .sent pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);padding:12px;border-radius:8px;max-height:320px;overflow:auto}
 .dots::after{content:"…";animation:blink 1s steps(2) infinite}@keyframes blink{50%{opacity:.2}}
+/* loading overlay */
+.busy{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px;background:color-mix(in srgb,var(--bg) 70%,transparent);backdrop-filter:blur(3px)}
+.bbox{width:min(460px,100%);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px 24px;box-shadow:0 12px 40px rgb(0 0 0/.18)}
+.bbox h3{margin:0 0 12px;font-size:19px}.bbox p{margin:10px 0 14px;color:var(--mute);font:14px "IBM Plex Mono",monospace;min-height:1.4em}
+.pbar{height:10px;border-radius:999px;background:var(--panel2);overflow:hidden}.pbar i{display:block;height:100%;width:0;background:var(--pr);transition:width .2s}
+@media (prefers-reduced-motion:reduce){.pbar i{transition:none}}
+.sum .btn{margin-left:auto}
 [hidden]{display:none!important}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-family:Literata,serif;color:var(--mute)}.stack td:empty{display:none}.hero h1{max-width:none}}
 </style>
@@ -243,7 +250,7 @@ foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-
   <section class="view" id="v-st" hidden></section>
   <section class="view" id="v-ai" hidden>
     <div class="ai">
-      <div class="aihead"><div><h3>Explain this capture with AI</h3><p>Claude reads a short digest of the capture (hosts, conversations, names looked up, and the findings above) and explains what happened. Passwords and packet contents are never sent.</p></div>
+      <div class="aihead"><div><h3>Explain this capture with AI</h3><p>Claude reads a short digest of the capture (hosts, conversations, names looked up, and the findings above) and explains what happened. Passwords and packet contents are never sent. The explanation is added to the PDF report when you download it.</p></div>
         <button class="btn" id="aigo" type="button">Explain this capture</button></div>
       <div class="keybox" id="keybox" hidden>
         <p>On this site the AI runs with your own Anthropic API key. It is kept in this browser tab and sent only to api.anthropic.com. Get one at console.anthropic.com.</p>
@@ -257,13 +264,15 @@ foot,.foot{display:block;padding:20px max(4vw,16px) 40px;color:var(--mute);font-
   </section>
 </main>
 
+<div class="busy" id="busy" hidden><div class="bbox" role="status" aria-live="polite"><h3 id="btitle">Opening capture</h3><div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="pbar"><i id="bfill"></i></div><p id="bsub"></p><button class="btn small ghost" id="bcancel" type="button">Cancel</button></div></div>
+
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle">
   <div class="mbox"><div class="mhead"><h3 id="mtitle"></h3><button class="btn small ghost" id="mcopy" type="button">Copy text</button><button class="btn small" id="mclose" type="button">Close</button></div><div class="mbody" id="mbody"></div></div>
 </div>
 
 <div class="foot">Packetscope reads pcap and pcapng files (Ethernet, Linux cooked, raw IP, loopback) and decodes ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, HTTP, TLS, FTP, SMTP, POP3, IMAP, Telnet and DHCP. The demo capture is synthetic: its addresses and passwords are made up.</div>
 
-<script>/* Packetscope core: capture parsing, protocol dissection, filtering and
+<script id="core-js">/* Packetscope core: capture parsing, protocol dissection, filtering and
    analysis. Pure functions, no DOM, so it runs in the browser and in Node. */
 const Core = (() => {
   'use strict';
@@ -361,7 +370,7 @@ const Core = (() => {
 
   function dissect(r, i) {
     const d = r.data;
-    const p = { no: i + 1, ts: r.ts, len: r.len, data: d, layers: [], protos: new Set(['frame']), src: '', dst: '', proto: '', info: '', f: {}, creds: [] };
+    const p = { no: i + 1, ts: r.ts, len: r.len, link: r.link, data: d, layers: [], protos: new Set(['frame']), src: '', dst: '', proto: '', info: '', f: {}, creds: [] };
     put(p, 'frame.number', p.no); put(p, 'frame.len', r.len);
     p.layers.push({ name: 'Frame', title: `Frame ${p.no}: ${r.len} bytes on wire, ${d.length} bytes captured`, off: 0, len: d.length,
       fields: [F('Arrival time', r.ts ? new Date(r.ts * 1000).toISOString().replace('T', ' ').replace('Z', ' UTC') : 'unknown', 0, 0),
@@ -712,8 +721,11 @@ const Core = (() => {
     const t = p.tcp ? 'tcp' : 'udp', x = p.tcp || p.udp, a = `${p.ip.src}:${x.sp}`, b = `${p.ip.dst}:${x.dp}`;
     return a < b ? `${t}|${a}|${b}` : `${t}|${b}|${a}`;
   }
-  function analyze(raw) {
-    const packets = raw.map(dissect);
+  /* onProgress(done, total, stage) is optional; the worker uses it for its progress bar. */
+  function analyze(raw, onProgress) {
+    const n = raw.length, packets = new Array(n), step = Math.max(2000, Math.ceil(n / 100));
+    for (let i = 0; i < n; i++) { packets[i] = dissect(raw[i], i); if (onProgress && i % step === 0) onProgress(i, n, 'Decoding packets'); }
+    if (onProgress) onProgress(n, n, 'Looking for attacks');
     const t0 = packets.length ? packets[0].ts : 0;
     const convs = new Map(), streams = [], tcpState = new Map();
     for (const p of packets) {
@@ -730,7 +742,7 @@ const Core = (() => {
         c.pkts++; c.bytes += p.len; c.end = p.rel; c.frames.push(p.no);
         const fromA = p.ip && (p.tcp || p.udp) ? `${p.ip.src}:${(p.tcp || p.udp).sp}` === A : (p.ip ? p.ip.src : p.mac.src) === A;
         if (fromA) c.ab += p.len; else c.ba += p.len;
-        p.conv = c.id; p.fromA = fromA;
+        p.conv = c.id; p.fromA = fromA; put(p, 'conv', c.id);
       }
       if (p.tcp) {
         const st = tcpState.get(key) || {}; tcpState.set(key, st);
@@ -747,6 +759,7 @@ const Core = (() => {
     const insights = detect(packets, convList);
     const flagged = new Set(); insights.forEach(x => x.frames.forEach(n => flagged.add(n)));
     packets.forEach(p => { if (flagged.has(p.no)) p.flag = true; });
+    insights.forEach((x, i) => new Set(x.frames).forEach(n => put(packets[n - 1], 'finding', i + 1)));
     return { packets, convs: convList, insights, stats: stats(packets), duration: packets.length ? packets[packets.length - 1].rel : 0 };
   }
 
@@ -926,7 +939,7 @@ const Core = (() => {
   const PROTOS = new Set(['frame', 'eth', 'vlan', 'arp', 'ip', 'ipv6', 'tcp', 'udp', 'icmp', 'icmpv6', 'igmp', 'dns', 'mdns', 'llmnr', 'http', 'tls', 'ftp', 'telnet', 'smtp', 'pop', 'imap', 'dhcp', 'ntp', 'quic', 'ssdp', 'nbns', 'ssh', 'gre', 'esp']);
   const FIELDS = new Set(['frame.number', 'frame.len', 'eth.src', 'eth.dst', 'eth.addr', 'vlan.id', 'arp.src.ip', 'arp.dst.ip', 'arp.opcode', 'ip.src', 'ip.dst', 'ip.addr', 'ip.ttl', 'ip.proto', 'ipv6.src', 'ipv6.dst', 'ipv6.addr',
     'tcp.srcport', 'tcp.dstport', 'tcp.port', 'tcp.len', 'tcp.stream', 'tcp.flags.syn', 'tcp.flags.ack', 'tcp.flags.fin', 'tcp.flags.rst', 'tcp.flags.psh', 'tcp.flags.urg', 'tcp.flags.ece', 'tcp.flags.cwr', 'udp.srcport', 'udp.dstport', 'udp.port', 'port',
-    'icmp.type', 'icmpv6.type', 'dns.qry.name', 'dns.qry.type', 'dns.a', 'dns.flags.response', 'http.host', 'http.request.method', 'http.request.uri', 'http.response.code', 'http.user_agent', 'http.request', 'http.response', 'tls.sni', 'tls.handshake.client_hello']);
+    'icmp.type', 'icmpv6.type', 'dns.qry.name', 'dns.qry.type', 'dns.a', 'dns.flags.response', 'http.host', 'http.request.method', 'http.request.uri', 'http.response.code', 'http.user_agent', 'http.request', 'http.response', 'tls.sni', 'tls.handshake.client_hello', 'conv', 'finding']);
   const ALIAS = { 'tcp.flags.reset': 'tcp.flags.rst', 'ip.host': 'ip.addr', host: 'ip.addr', addr: 'ip.addr', 'frame.no': 'frame.number' };
   function ipNum(s) { const m = s.split('.'); if (m.length !== 4) return null; return m.reduce((a, b) => a * 256 + (+b), 0); }
   function cidrMatch(ip, cidr) { const [net, bits] = cidr.split('/'); const a = ipNum(ip), b = ipNum(net); if (a == null || b == null) return false; const n = +bits; if (n === 0) return true; const sh = 2 ** (32 - n); return Math.floor(a / sh) === Math.floor(b / sh); }
@@ -1026,13 +1039,331 @@ const Core = (() => {
     const s = L.join('\n');
     return s.length > 14000 ? s.slice(0, 14000) + '\n…(truncated)' : s;
   }
+  /* Packets coming back from the worker have no layer tree (it is the bulk of the
+     memory); rebuild it for the one packet being inspected. */
+  function layersOf(p) {
+    if (!p.layers) p.layers = dissect({ ts: p.ts, len: p.len, data: p.data, link: p.link }, p.no - 1).layers;
+    return p.layers;
+  }
   function packetDigest(p) {
+    layersOf(p);
     return `Packet ${p.no} at ${p.rel.toFixed(4)} s, ${p.len} bytes: ${p.src} -> ${p.dst}, ${p.proto}: ${p.info}\nLayers: ${p.layers.map(l => l.title).join(' | ')}`;
   }
 
-  return { parseCapture, analyze, compile, explain, followStream, portName, mask, isPrivate, summarize, packetDigest };
+  return { parseCapture, analyze, dissect, layersOf, compile, explain, followStream, portName, mask, isPrivate, summarize, packetDigest };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
+</script>
+<script id="report-js">/* Packetscope report: builds a PDF of the findings with no libraries.
+   It writes PDF 1.4 objects by hand using the three built-in fonts every PDF
+   reader ships (Helvetica, Helvetica-Bold, Courier), so nothing is embedded
+   and the file stays small. Pure function: works in the browser and in Node. */
+const Report = (() => {
+  'use strict';
+  // Glyph widths (1/1000 em) for ASCII 32..126, from the standard Adobe metrics.
+  const WH = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+  const WB = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+  const WIN = { '•': 0x95, '–': 0x96, '—': 0x97, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '€': 0x80, '™': 0x99 };
+  const EXTRA = { 0x95: 350, 0x96: 556, 0x97: 1000, 0x85: 1000, 0x91: 222, 0x92: 222, 0x93: 333, 0x94: 333, 0x80: 556, 0x99: 1000 };
+  const C = { ink: [16, 19, 26], mute: [89, 97, 115], line: [222, 226, 233], panel: [244, 246, 249], pr: [11, 79, 138], prl: [214, 228, 243], cr: [193, 18, 31], crl: [251, 228, 230], amb: [138, 90, 0], ambl: [247, 236, 214], white: [255, 255, 255] };
+  const SEV = { critical: ['Critical', C.cr, C.white], high: ['High', C.crl, C.cr], medium: ['Worth a look', C.ambl, C.amb], info: ['Note', C.prl, C.pr] };
+
+  /* Turn any string into single-byte WinAnsi text the built-in fonts can show. */
+  function enc(s) {
+    let o = '';
+    for (const ch of String(s == null ? '' : s)) {
+      const c = ch.codePointAt(0);
+      if (c >= 32 && c < 127) o += ch;
+      else if (WIN[ch]) o += String.fromCharCode(WIN[ch]);
+      else if (c >= 0xa0 && c <= 0xff) o += ch;
+      else if (ch === '→') o += '->';
+      else if (ch === '⇄' || ch === '↔') o += '<->';
+      else if (ch === '\t' || ch === '\n' || ch === '\r') o += ' ';
+      else o += '?';
+    }
+    return o;
+  }
+  const charW = (c, f) => f === 'F3' ? 600 : c >= 32 && c <= 126 ? (f === 'F2' ? WB : WH)[c - 32] : (EXTRA[c] || 556);
+  function width(s, f, size) { let w = 0; for (let i = 0; i < s.length; i++) w += charW(s.charCodeAt(i), f); return w * size / 1000; }
+  function wrap(str, f, size, max) {
+    const words = enc(str).split(/ +/), out = []; let cur = '';
+    for (let w of words) {
+      const t = cur ? cur + ' ' + w : w;
+      if (width(t, f, size) <= max) { cur = t; continue; }
+      if (cur) out.push(cur);
+      while (width(w, f, size) > max) { let k = w.length; while (k > 1 && width(w.slice(0, k), f, size) > max) k--; out.push(w.slice(0, k)); w = w.slice(k); }
+      cur = w;
+    }
+    if (cur || !out.length) out.push(cur);
+    return out;
+  }
+  function fit(s, f, size, max) {
+    s = enc(s); if (width(s, f, size) <= max) return s;
+    while (s.length > 1 && width(s + '\x85', f, size) > max) s = s.slice(0, -1);
+    return s + '\x85';
+  }
+  const pdfStr = s => '(' + s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)') + ')';
+  const n2 = v => (Math.round(v * 100) / 100).toString();
+  const rgb = c => c.map(v => n2(v / 255)).join(' ');
+  const fmtB = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+  const fmtDur = s => s < 1 ? Math.round(s * 1000) + ' ms' : s < 120 ? s.toFixed(2) + ' s' : s < 7200 ? (s / 60).toFixed(1) + ' min' : (s / 3600).toFixed(1) + ' h';
+  const iso = t => t ? new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'unknown';
+
+  /* ---------- a tiny page-layout engine ---------- */
+  function Doc() {
+    const PW = 595.28, PH = 841.89, M = 50, TOP = PH - M, BOT = M + 30, CW = PW - 2 * M;
+    const pages = []; let ops = null, y = TOP;
+    const page = () => { ops = []; pages.push(ops); y = TOP; };
+    const need = h => { if (!ops || y - h < BOT) page(); };
+    const text = (s, x, yy, f = 'F1', size = 10, col = C.ink) => ops.push(`BT /${f} ${size} Tf ${rgb(col)} rg ${n2(x)} ${n2(yy)} Td ${pdfStr(s)} Tj ET`);
+    const rect = (x, yy, w, h, col) => ops.push(`${rgb(col)} rg ${n2(x)} ${n2(yy)} ${n2(w)} ${n2(h)} re f`);
+    const rule = (yy, col = C.line, w = 0.6) => ops.push(`${rgb(col)} RG ${w} w ${M} ${n2(yy)} m ${n2(M + CW)} ${n2(yy)} l S`);
+    function para(s, o = {}) {
+      const f = o.font || 'F1', size = o.size || 10, lead = o.lead || size * 1.42, ind = o.indent || 0, col = o.color || C.ink;
+      const lines = wrap(s, f, size, CW - ind - (o.right || 0));
+      lines.forEach((ln, i) => {
+        need(lead);
+        if (i === 0 && o.bullet) text('\x95', M + ind - 10, y - size, 'F1', size, o.bulletColor || C.mute);
+        text(ln, M + ind, y - size, f, size, col); y -= lead;
+      });
+      y -= o.after == null ? 4 : o.after;
+    }
+    function labelled(label, s, o = {}) {
+      need(30);
+      text(enc(label), M + (o.indent || 0), y - 9, 'F2', 9, C.mute); y -= 13;
+      para(s, { ...o, size: 10 });
+    }
+    function heading(s) {
+      need(60); y -= 10;
+      text(enc(s), M, y - 15, 'F2', 15, C.ink); y -= 22; rule(y, C.ink, 0.8); y -= 12;
+    }
+    function table(cols, rows, o = {}) {
+      const size = o.size || 9, rh = size + 8, total = cols.reduce((a, c) => a + c.w, 0), sc = CW / total;
+      const head = () => {
+        need(rh * 2); rect(M, y - rh, CW, rh, C.panel);
+        let x = M; cols.forEach(c => { const w = c.w * sc, t = fit(c.h, 'F2', size, w - 10); text(t, c.right ? x + w - 5 - width(t, 'F2', size) : x + 5, y - rh + 5, 'F2', size, C.ink); x += w; });
+        y -= rh;
+      };
+      head();
+      rows.forEach(r => {
+        if (y - rh < BOT) { page(); head(); }
+        let x = M;
+        cols.forEach((c, i) => {
+          const w = c.w * sc, f = c.font || 'F1';
+          if (c.bar != null && typeof r[i] === 'number') { rect(x + 5, y - rh + 5, Math.max(1, (w - 10) * r[i]), size - 1, C.pr); }
+          else { const t = fit(r[i], f, size, w - 10); text(t, c.right ? x + w - 5 - width(t, f, size) : x + 5, y - rh + 5, f, size, c.color || C.ink); }
+          x += w;
+        });
+        y -= rh; rule(y);
+      });
+      y -= o.after == null ? 10 : o.after;
+    }
+    function pill(label, bg, fg, x, yy) { const w = width(label, 'F2', 8.5) + 12; rect(x, yy - 3, w, 13, bg); text(label, x + 6, yy, 'F2', 8.5, fg); return w; }
+    function finish(meta) {
+      const N = pages.length;
+      pages.forEach((p, i) => {
+        p.push(`${rgb(C.line)} RG 0.6 w ${M} ${M + 14} m ${n2(M + CW)} ${M + 14} l S`);
+        p.push(`BT /F1 8 Tf ${rgb(C.mute)} rg ${M} ${M} Td ${pdfStr(fit('Packetscope report  •  ' + meta.file, 'F1', 8, CW - 80))} Tj ET`);
+        const pg = `Page ${i + 1} of ${N}`;
+        p.push(`BT /F1 8 Tf ${rgb(C.mute)} rg ${n2(M + CW - width(pg, 'F1', 8))} ${M} Td ${pdfStr(pg)} Tj ET`);
+      });
+      const objs = [];
+      const add = s => { objs.push(s); return objs.length; };
+      add('<< /Type /Catalog /Pages 2 0 R >>');
+      add(null); // Pages, filled in below
+      ['Helvetica', 'Helvetica-Bold', 'Courier'].forEach(b => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${b} /Encoding /WinAnsiEncoding >>`));
+      const d = meta.date, pad = v => String(v).padStart(2, '0');
+      add(`<< /Title ${pdfStr(enc(meta.title))} /Producer (Packetscope) /Creator (Packetscope) /CreationDate (D:${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z) >>`);
+      const kids = [];
+      for (const p of pages) {
+        const body = p.join('\n');
+        const c = add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
+        kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${c} 0 R >>`));
+      }
+      objs[1] = `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`;
+      let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'; const off = [];
+      objs.forEach((o, i) => { off.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+      const xref = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + off.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+      out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      const bytes = new Uint8Array(out.length);
+      for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+      return bytes;
+    }
+    return { M, CW, page, need, text, rect, rule, para, labelled, heading, table, pill, finish, get y() { return y; }, set y(v) { y = v; } };
+  }
+
+  function stripMd(t) {
+    return String(t).split('\n').map(l => l.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')).map(l => l.trimEnd());
+  }
+
+  /* opts: { ai: string (optional AI write-up), date: Date } */
+  function build(cap, file, opts = {}) {
+    const date = opts.date || new Date(), d = Doc(), P = cap.packets;
+    d.page();
+    d.text(enc('Packetscope capture report'), d.M, d.y - 22, 'F2', 22, C.ink); d.y -= 32;
+    d.para(file, { font: 'F3', size: 11, color: C.pr, after: 2 });
+    d.para(`Generated ${iso(date.getTime() / 1000)}. Analysed entirely in the browser; passwords are masked in this report.`, { size: 9, color: C.mute, after: 14 });
+    const hosts = cap.stats.hosts.length, sev = {};
+    cap.insights.forEach(x => { sev[x.sev] = (sev[x.sev] || 0) + 1; });
+    const facts = [['Packets', P.length.toLocaleString('en-US')], ['Duration', fmtDur(cap.duration)], ['Traffic', fmtB(cap.stats.bytes)], ['IP addresses', String(hosts)],
+      ['Conversations', cap.convs.length.toLocaleString('en-US')], ['Format', cap.format || 'pcap'], ['Packets in findings', P.filter(p => p.flag).length.toLocaleString('en-US')], ['Average packet', fmtB(Math.round(cap.stats.bytes / Math.max(1, P.length)))]];
+    const colW = d.CW / 4;
+    for (let r = 0; r < facts.length; r += 4) {
+      d.need(34);
+      facts.slice(r, r + 4).forEach(([k, v], i) => { const x = d.M + i * colW; d.text(enc(k), x, d.y - 9, 'F1', 8.5, C.mute); d.text(fit(v, 'F2', 11, colW - 10), x, d.y - 24, 'F2', 11, C.ink); });
+      d.y -= 36;
+    }
+    d.para(`Captured from ${iso(P[0] && P[0].ts)} to ${iso(P.length && P[P.length - 1].ts)}.`, { size: 9, color: C.mute, after: 0 });
+
+    d.heading('Findings');
+    if (!cap.insights.length) d.para('No red flags found. Packetscope checked for port scans, ping sweeps, ARP spoofing, SYN floods, passwords sent in plain text, unencrypted services and data hidden in DNS lookups.');
+    else d.para(['critical', 'high', 'medium', 'info'].filter(k => sev[k]).map(k => `${sev[k]} ${SEV[k][0].toLowerCase()}`).join(', ') + '.', { color: C.mute, after: 8 });
+    cap.insights.forEach((x, i) => {
+      d.need(70);
+      const [label, bg, fg] = SEV[x.sev] || SEV.info;
+      const pw = d.pill(enc(label), bg, fg, d.M, d.y - 11);
+      const tl = wrap(`${i + 1}. ${x.title}`, 'F2', 12, d.CW - pw - 10);
+      tl.forEach((ln, k) => { d.need(17); d.text(ln, d.M + pw + 10, d.y - 12, 'F2', 12, C.ink); d.y -= 17; });
+      d.y -= 4;
+      d.para(x.what, { after: 6 });
+      d.labelled('Why it matters', x.why, { after: 6 });
+      d.labelled('What to do', x.todo, { after: 6 });
+      (x.evidence || []).forEach(e => d.para(e, { indent: 14, bullet: true, size: 9.5, after: 1 }));
+      if (x.creds && x.creds.length) {
+        d.y -= 4;
+        d.table([{ h: 'Service', w: 3 }, { h: 'Server', w: 2.4, font: 'F3' }, { h: 'Username', w: 2, font: 'F3' }, { h: 'Password', w: 2, font: 'F3', color: C.cr }],
+          x.creds.map(c => [c.proto + (c.where ? ' ' + c.where : ''), c.host || '', c.user || '(not captured)', c.secret ? c.masked : '(not captured)']), { size: 9, after: 4 });
+      }
+      const fr = [...new Set(x.frames)], shown = fr.slice(0, 40).join(', ');
+      d.para(`Packets: ${shown}${fr.length > 40 ? ` and ${fr.length - 40} more` : ''}`, { size: 8.5, color: C.mute, after: 10 });
+      d.need(8); d.rule(d.y + 4); d.y -= 6;
+    });
+
+    if (opts.ai && String(opts.ai).trim()) {
+      d.heading('AI analysis');
+      d.para('Written by Claude from a password-free digest of this capture. Check important claims against the packets.', { size: 8.5, color: C.mute, after: 8 });
+      for (const ln of stripMd(opts.ai)) {
+        let m;
+        if (!ln.trim()) { d.y -= 3; continue; }
+        if (m = ln.match(/^#{1,4}\s+(.*)/)) { d.need(28); d.y -= 4; d.para(m[1], { font: 'F2', size: 11, after: 2 }); }
+        else if (m = ln.match(/^\s*[-*•]\s+(.*)/)) d.para(m[1], { indent: 14, bullet: true, after: 1 });
+        else if (m = ln.match(/^\s*(\d+)[.)]\s+(.*)/)) d.para(`${m[1]}. ${m[2]}`, { indent: 14, after: 1 });
+        else d.para(ln, { after: 3 });
+      }
+    }
+
+    d.heading('Protocols');
+    const prot = cap.stats.protocols.slice(0, 12), mp = prot[0] ? prot[0].pkts : 1;
+    d.table([{ h: 'Protocol', w: 2 }, { h: 'Packets', w: 1.4, right: true }, { h: 'Share', w: 1.1, right: true }, { h: 'Bytes', w: 1.4, right: true }, { h: '', w: 4, bar: true }],
+      prot.map(p => [p.name, p.pkts.toLocaleString('en-US'), (p.pkts / P.length * 100).toFixed(1) + '%', fmtB(p.bytes), p.pkts / mp]));
+
+    d.heading('Top talkers');
+    if (cap.stats.hosts.length) d.table([{ h: 'IP address', w: 4, font: 'F3' }, { h: 'Sent', w: 1.6, right: true }, { h: 'Received', w: 1.6, right: true }, { h: 'Total', w: 1.6, right: true }],
+      cap.stats.hosts.slice(0, 12).map(h => [h.ip, fmtB(h.tx), fmtB(h.rx), fmtB(h.tx + h.rx)]));
+    else d.para('No IP traffic in this capture.');
+
+    d.heading('Largest conversations');
+    d.table([{ h: 'Type', w: 1.2 }, { h: 'Address A', w: 3.4, font: 'F3' }, { h: 'Address B', w: 3.4, font: 'F3' }, { h: 'Packets', w: 1.3, right: true }, { h: 'Bytes', w: 1.4, right: true }],
+      [...cap.convs].sort((a, b) => b.bytes - a.bytes).slice(0, 15).map(c => [c.kind, c.a, c.b, c.pkts.toLocaleString('en-US'), fmtB(c.bytes)]), { size: 8.5 });
+
+    return d.finish({ file, title: `Packetscope report: ${file}`, date });
+  }
+
+  return { build, wrap, enc, width };
+})();
+if (typeof module !== 'undefined') module.exports = Report;
+</script>
+<script id="engine-js">/* Packetscope engine: owns the parsed capture and answers questions about it.
+   It runs inside the background worker, so the page never holds the heavy
+   per-packet objects; the page only gets what it draws. If Workers are not
+   available the page runs this same engine on the main thread instead.
+   Needs Core and Report to be defined before it. */
+const Engine = (() => {
+  'use strict';
+  let cap = null, file = '';
+  const clean = s => String(s).replace(/[\r\n]/g, ' ');
+
+  /* Parse + analyse. Returns only what the page needs to draw: four joined text
+     columns and three typed arrays for the packet list, plus the summaries. */
+  function load(buf, name, onProgress) {
+    const r = Core.parseCapture(buf);
+    if (!r.packets.length) throw new Error('This capture contains no packets.');
+    cap = Core.analyze(r.packets, onProgress); file = name;
+    cap.format = r.format; cap.truncated = r.truncated;
+    const P = cap.packets, n = P.length;
+    for (const p of P) delete p.layers; // rebuilt per packet by Core.layersOf
+    const rel = new Float64Array(n), len = new Uint32Array(n), flag = new Uint8Array(n);
+    P.forEach((p, i) => { rel[i] = p.rel; len[i] = p.len; flag[i] = p.flag ? 1 : 0; });
+    return {
+      n, format: r.format, truncated: r.truncated, duration: cap.duration, stats: cap.stats,
+      rel, len, flag,
+      src: P.map(p => clean(p.src)).join('\n'), dst: P.map(p => clean(p.dst)).join('\n'),
+      proto: P.map(p => clean(p.proto)).join('\n'), info: P.map(p => clean(p.info)).join('\n'),
+      insights: cap.insights.map(({ frames, ...x }) => ({ ...x, nframes: new Set(frames).size })),
+      convs: cap.convs.map(({ frames, ...c }) => c),
+      digest: Core.summarize(cap, name),
+    };
+  }
+  /* Display filter -> indexes of matching packets (null filter = all). */
+  function filter(expr) {
+    const fn = Core.compile(expr), P = cap.packets, out = new Int32Array(P.length); let k = 0;
+    for (let i = 0; i < P.length; i++) if (!fn || fn(P[i])) out[k++] = i;
+    return out.slice(0, k);
+  }
+  /* Everything the details panel needs for one packet. */
+  function packet(i) {
+    const p = cap.packets[i]; if (!p) return null;
+    const layers = Core.layersOf(p);
+    const out = {
+      i, no: p.no, flag: !!p.flag, conv: p.conv, stream: p.stream, isTcp: !!p.tcp, risky: p.creds.length > 0,
+      layers, data: p.data.slice(), explain: Core.explain(p),
+      findings: cap.insights.filter(x => x.frames.includes(p.no)).map(x => x.title),
+      digest: Core.packetDigest(p),
+    };
+    delete p.layers; // keep the worker lean too
+    return out;
+  }
+  function stream(convId) {
+    const c = cap.convs[convId], p = cap.packets[c.frames[0] - 1];
+    return { a: c.a, b: c.b, stream: p.stream, segs: Core.followStream(cap, convId) };
+  }
+  function pdf(ai) { return Report.build(cap, file, { ai }); }
+
+  return { load, filter, packet, stream, pdf };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;
+</script>
+<script type="text/plain" id="worker-js">/* Packetscope background worker. The page builds it from a Blob made of
+   src/core.js + src/report.js + src/engine.js + this file.
+   Messages:
+     worker -> page  {type:'ready'}                               once started
+     page -> worker  {id, op:'load', buf, name}                   buf is transferred
+     page -> worker  {id, op:'filter'|'packet'|'stream'|'pdf', arg}
+     worker -> page  {type:'progress', done, total, stage}        while loading
+     worker -> page  {id, ok:true, result} | {id, ok:false, error} */
+self.onmessage = e => {
+  const { id, op, arg, buf, name } = e.data || {};
+  try {
+    let result, transfer = [];
+    if (op === 'load') {
+      let last = 0;
+      result = Engine.load(buf, name, (done, total, stage) => {
+        const now = Date.now();
+        if (now - last > 60 || done === total) { last = now; self.postMessage({ type: 'progress', done, total, stage }); }
+      });
+      transfer = [result.rel.buffer, result.len.buffer, result.flag.buffer];
+    } else if (op === 'filter') { result = Engine.filter(arg); transfer = [result.buffer]; }
+    else if (op === 'packet') { result = Engine.packet(arg); if (result) transfer = [result.data.buffer]; }
+    else if (op === 'stream') result = Engine.stream(arg);
+    else if (op === 'pdf') { result = Engine.pdf(arg); transfer = [result.buffer]; }
+    else throw new Error('Unknown request: ' + op);
+    self.postMessage({ id, ok: true, result }, transfer);
+  } catch (err) {
+    self.postMessage({ id, ok: false, error: (err && err.message) || String(err) });
+  }
+};
+self.postMessage({ type: 'ready' });
 </script>
 <script>
 {
@@ -1041,91 +1372,156 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtB = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 const fmtDur = s => s < 1 ? Math.round(s * 1000) + ' ms' : s < 120 ? s.toFixed(2) + ' s' : s < 7200 ? (s / 60).toFixed(1) + ' min' : (s / 3600).toFixed(1) + ' h';
-const show = (txt) => txt.replace(/[^\x20-\x7e\n\t]/g, c => c === '\r' ? '' : '·');
+const show = txt => txt.replace(/[^\x20-\x7e\n\t]/g, c => c === '\r' ? '' : '·');
 const PCLS = { TLS: 'p-tls', QUIC: 'p-tls', SSH: 'p-tls', HTTP: 'p-clear', FTP: 'p-clear', TELNET: 'p-clear', SMTP: 'p-clear', POP: 'p-clear', IMAP: 'p-clear', DNS: 'p-dns', MDNS: 'p-dns', LLMNR: 'p-dns', DHCP: 'p-dns', ARP: 'p-arp' };
 const SEV = { critical: 'Critical', high: 'High', medium: 'Worth a look', info: 'Note' };
 const EXAMPLES = ['dns', 'http', 'tls.sni contains github', 'tcp.flags.syn==1 && tcp.flags.ack==0', 'tcp.port in {80 443}', '!arp && !dns', 'ip.addr==192.168.1.0/24', 'frame.len > 1000'];
 const ROW = 26, HEAD = 30;
-let cap = null, view = [], sel = -1, fname = '', tab = 'ins', sortK = 'bytes', sortD = -1, hx = [], ha = [];
+/* cap holds only what the page draws; the full capture lives in the backend. */
+let cap = null, view = new Int32Array(0), sel = -1, fname = '', tab = 'ins', sortK = 'bytes', sortD = -1, hx = [], ha = [], cur = null;
 const plist = $('#plist'), prows = $('#prows'), pspace = $('#pspace');
 
-function status(msg, bad) { const s = $('#status'); s.textContent = msg; s.className = bad ? 'err' : ''; if (bad && !$('#app').hidden) { $('#fmsg').textContent = msg; $('#fmsg').className = 'fmsg err'; } }
+function status(msg, bad) { const s = $('#status'); s.textContent = msg; s.className = bad ? 'err' : ''; if (!$('#app').hidden && msg) { $('#fmsg').textContent = msg; $('#fmsg').className = 'fmsg' + (bad ? ' err' : ''); } }
 
-function load(ab, name) {
-  status(`Reading ${name} (${fmtB(ab.byteLength)})…`);
-  setTimeout(() => {
+/* ---------- backend: the worker, or the same engine on this thread ---------- */
+function workerBackend() {
+  return new Promise(res => {
+    let w, url, t;
     try {
-      const r = Core.parseCapture(ab);
-      if (!r.packets.length) throw new Error('This capture contains no packets.');
-      cap = Core.analyze(r.packets); cap.format = r.format; cap.truncated = r.truncated; fname = name;
-      start();
-      status('');
-    } catch (e) { status(e.message || 'Could not read this file.', true); }
-  }, 20);
+      const src = ['core-js', 'report-js', 'engine-js', 'worker-js'].map(id => document.getElementById(id).textContent).join('\n;\n');
+      url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      w = new Worker(url);
+    } catch (e) { res(null); return; }
+    const pend = new Map(); let seq = 0, onProgress = null, dead = null;
+    const api = {
+      kind: 'worker',
+      call(op, arg, extra, transfer) {
+        if (dead) return Promise.reject(new Error(dead));
+        return new Promise((ok, no) => { const id = ++seq; pend.set(id, { ok, no }); w.postMessage({ id, op, arg, ...extra }, transfer || []); });
+      },
+      load(buf, name, prog) { onProgress = prog; return api.call('load', null, { buf, name }, [buf]); },
+      close() { dead = 'closed'; w.terminate(); pend.forEach(p => p.no(new Error('Cancelled'))); pend.clear(); },
+    };
+    const ready = ok => { clearTimeout(t); URL.revokeObjectURL(url); if (!ok) { try { w.terminate(); } catch (e) { } res(null); } else res(api); };
+    t = setTimeout(() => ready(false), 4000);
+    w.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'ready') return ready(true);
+      if (m.type === 'progress') { if (onProgress) onProgress(m.done, m.total, m.stage); return; }
+      const p = pend.get(m.id); if (!p) return; pend.delete(m.id);
+      m.ok ? p.ok(m.result) : p.no(new Error(m.error));
+    };
+    w.onerror = e => {
+      if (e.preventDefault) e.preventDefault();
+      if (!dead) { dead = 'The background reader stopped, probably out of memory. Try a smaller capture or split it with editcap.'; pend.forEach(p => p.no(new Error(dead))); pend.clear(); }
+      ready(false);
+    };
+  });
 }
-function openFile(f) { if (!f) return; if (f.size > 600 * 1048576) { status('That file is over 600 MB. Split it with editcap first, so the browser does not run out of memory.', true); return; } f.arrayBuffer().then(ab => load(ab, f.name)).catch(() => status('Could not read that file.', true)); }
+const localBackend = () => ({
+  kind: 'local',
+  call: (op, arg) => new Promise((ok, no) => setTimeout(() => { try { ok(Engine[op](arg)); } catch (e) { no(e); } }, 0)),
+  load: (buf, name) => new Promise((ok, no) => setTimeout(() => { try { ok(Engine.load(buf, name)); } catch (e) { no(e); } }, 40)),
+  close() { },
+});
+let backend = null, job = 0;
+
+function showBusy(on, title, sub, frac) {
+  $('#busy').hidden = !on; if (!on) return;
+  $('#btitle').textContent = title; $('#bsub').textContent = sub || '';
+  const pct = Math.round(Math.max(0, Math.min(1, frac || 0)) * 100);
+  $('#bfill').style.width = pct + '%'; $('#pbar').setAttribute('aria-valuenow', pct);
+}
+async function load(ab, name) {
+  const my = ++job;
+  if (backend) { backend.close(); backend = null; }
+  showBusy(true, `Opening ${name}`, fmtB(ab.byteLength), 0);
+  let be = await workerBackend();
+  if (my !== job) { if (be) be.close(); return; }
+  if (!be) { be = localBackend(); showBusy(true, `Reading ${name}`, 'The page may pause while this runs', .5); }
+  backend = be;
+  try {
+    const r = await be.load(ab, name, (done, total, stage) => { if (my === job) showBusy(true, stage + '…', `${done.toLocaleString()} of ${total.toLocaleString()} packets`, total ? done / total : 0); });
+    if (my !== job) return;
+    showBusy(true, 'Drawing the results…', `${r.n.toLocaleString()} packets`, 1);
+    await new Promise(f => setTimeout(f, 30));
+    if (my !== job) return;
+    r.src = r.src.split('\n'); r.dst = r.dst.split('\n'); r.proto = r.proto.split('\n'); r.info = r.info.split('\n');
+    cap = r; fname = name; showBusy(false); await start(); status('');
+  } catch (e) { if (my === job) { showBusy(false); status(e.message || 'Could not read this file.', true); } }
+}
+$('#bcancel').addEventListener('click', () => { job++; if (backend) { backend.close(); backend = null; cap = null; $('#app').hidden = true; $('#hero').hidden = false; } showBusy(false); status('Cancelled.'); });
+function openFile(f) { if (!f) return; if (f.size > 1024 * 1048576) { status('That file is over 1 GB. Split it with editcap first, so the browser does not run out of memory.', true); return; } f.arrayBuffer().then(ab => load(ab, f.name)).catch(() => status('Could not read that file.', true)); }
 function loadDemo() { const bin = atob(DEMO), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); load(u.buffer, 'demo-home-network.pcap'); }
 
-function start() {
+async function start() {
   $('#hero').hidden = true; $('#app').hidden = false;
   const hosts = cap.stats.hosts.length, bad = cap.insights.filter(x => x.sev === 'critical' || x.sev === 'high').length;
   $('#sum').innerHTML = `<h2>${esc(fname)}</h2>` +
-    `<span class="chip"><b>${cap.packets.length.toLocaleString()}</b> packets</span><span class="chip"><b>${fmtDur(cap.duration)}</b> long</span>` +
+    `<span class="chip"><b>${cap.n.toLocaleString()}</b> packets</span><span class="chip"><b>${fmtDur(cap.duration)}</b> long</span>` +
     `<span class="chip"><b>${hosts}</b> IP addresses</span><span class="chip"><b>${fmtB(cap.stats.bytes)}</b> of traffic</span>` +
     `<span class="chip${bad ? ' bad' : ''}"><b>${cap.insights.length}</b> finding${cap.insights.length === 1 ? '' : 's'}</span>` +
-    `<span class="chip">${esc(cap.format)}${cap.truncated ? ' · file ends mid-packet' : ''}</span>`;
+    `<span class="chip">${esc(cap.format)}${cap.truncated ? ' · file ends mid-packet' : ''}</span>` +
+    `<button class="btn small ghost" id="pdfbtn" type="button">Download PDF report</button>`;
   $('#ex').innerHTML = EXAMPLES.map(x => `<button type="button" data-f="${esc(x)}">${esc(x)}</button>`).join('');
   $('#filter').value = '';
-  applyFilter('');
-  renderInsights(); renderConvs(); renderStats();
+  renderInsights(); renderConvs(); renderStats(); resetAI();
   const ci = $('#c-ins'); ci.textContent = cap.insights.length; ci.className = 'c' + (bad ? ' bad' : '');
   $('#c-cv').textContent = cap.convs.length.toLocaleString();
-  resetAI();
   setTab(cap.insights.length ? 'ins' : 'pk');
   window.scrollTo(0, 0);
+  await applyFilter('');
 }
 
-/* ---------- filtering ---------- */
-function applyFilter(src) {
-  const inp = $('#filter'), msg = $('#fmsg');
-  let fn;
-  try { fn = Core.compile(src); }
-  catch (e) { inp.classList.add('bad'); msg.textContent = e.message; msg.className = 'fmsg err'; return false; }
+/* ---------- filtering (runs in the backend) ---------- */
+let fseq = 0;
+async function applyFilter(src) {
+  const inp = $('#filter'), msg = $('#fmsg'), my = ++fseq;
+  if (src.trim()) { msg.textContent = 'Filtering…'; msg.className = 'fmsg'; }
+  let res;
+  try { res = await backend.call('filter', src); }
+  catch (e) { if (my === fseq) { inp.classList.add('bad'); msg.textContent = e.message; msg.className = 'fmsg err'; } return false; }
+  if (my !== fseq) return false;
   inp.classList.remove('bad');
-  view = []; cap.packets.forEach((p, i) => { if (!fn || fn(p)) view.push(i); });
+  view = res;
   msg.className = 'fmsg';
-  msg.textContent = fn ? `Showing ${view.length.toLocaleString()} of ${cap.packets.length.toLocaleString()} packets` : `${cap.packets.length.toLocaleString()} packets. Red dots mark packets involved in a finding.`;
+  msg.textContent = src.trim() ? `Showing ${view.length.toLocaleString()} of ${cap.n.toLocaleString()} packets` : `${cap.n.toLocaleString()} packets. Red dots mark packets involved in a finding.`;
   $('#c-pk').textContent = view.length.toLocaleString();
   pspace.style.height = (HEAD + view.length * ROW) + 'px'; plist.scrollTop = 0;
-  if (view.length) select(view[0], false); else { sel = -1; drawRows(); $('#plain').textContent = 'No packets match this filter.'; $('#tree').innerHTML = ''; $('#hex').innerHTML = ''; }
+  if (view.length) select(view[0], false); else { sel = -1; cur = null; drawRows(); $('#plain').textContent = 'No packets match this filter.'; $('#tree').innerHTML = ''; $('#hex').innerHTML = ''; }
   return true;
 }
-function setFilter(f) { $('#filter').value = f; if (applyFilter(f)) setTab('pk'); }
+async function setFilter(f) { $('#filter').value = f; if (await applyFilter(f)) setTab('pk'); }
 
-/* ---------- packet list ---------- */
+/* ---------- packet list (virtualised) ---------- */
 function drawRows() {
+  if (!cap) return;
   const top = plist.scrollTop, h = plist.clientHeight || 400;
   const a = Math.max(0, Math.floor((top - HEAD) / ROW) - 6), b = Math.min(view.length, Math.ceil((top + h) / ROW) + 6);
   let s = '';
   for (let i = a; i < b; i++) {
-    const k = view[i], p = cap.packets[k];
-    s += `<div class="prow ${PCLS[p.proto] || ''}${p.flag ? ' flag' : ''}${k === sel ? ' sel' : ''}" style="top:${HEAD + i * ROW}px" data-k="${i}"><span class="n">${p.no}</span><span>${p.rel.toFixed(6)}</span><span>${esc(p.src)}</span><span>${esc(p.dst)}</span><span><b class="pp">${esc(p.proto)}</b></span><span class="r">${p.len}</span><span>${esc(p.info)}</span></div>`;
+    const k = view[i], pr = cap.proto[k];
+    s += `<div class="prow ${PCLS[pr] || ''}${cap.flag[k] ? ' flag' : ''}${k === sel ? ' sel' : ''}" style="top:${HEAD + i * ROW}px" data-k="${i}"><span class="n">${k + 1}</span><span>${cap.rel[k].toFixed(6)}</span><span>${esc(cap.src[k])}</span><span>${esc(cap.dst[k])}</span><span><b class="pp">${esc(pr)}</b></span><span class="r">${cap.len[k]}</span><span>${esc(cap.info[k])}</span></div>`;
   }
   prows.innerHTML = s;
 }
 let raf = 0;
 plist.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawRows(); }); });
 prows.addEventListener('click', e => { const r = e.target.closest('.prow'); if (r) { select(view[+r.dataset.k], false); plist.focus({ preventScroll: true }); } });
+function posOf(k) { let lo = 0, hi = view.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (view[m] === k) return m; if (view[m] < k) lo = m + 1; else hi = m - 1; } return -1; }
 plist.addEventListener('keydown', e => {
   if (!view.length) return;
-  const pos = view.indexOf(sel), step = { ArrowDown: 1, ArrowUp: -1, PageDown: 15, PageUp: -15, Home: -1e9, End: 1e9 }[e.key];
+  const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 15, PageUp: -15, Home: -1e9, End: 1e9 }[e.key];
   if (step == null) return; e.preventDefault();
-  select(view[Math.max(0, Math.min(view.length - 1, pos + step))], true);
+  select(view[Math.max(0, Math.min(view.length - 1, posOf(sel) + step))], true);
 });
-function select(k, scroll) {
+let pseq = 0;
+async function select(k, scroll) {
   sel = k;
-  if (scroll) { const i = view.indexOf(k), y = HEAD + i * ROW; if (y < plist.scrollTop + HEAD) plist.scrollTop = y - HEAD; else if (y + ROW > plist.scrollTop + plist.clientHeight) plist.scrollTop = y + ROW - plist.clientHeight; }
-  drawRows(); detail(cap.packets[k]);
+  if (scroll) { const i = posOf(k), y = HEAD + i * ROW; if (y < plist.scrollTop + HEAD) plist.scrollTop = y - HEAD; else if (y + ROW > plist.scrollTop + plist.clientHeight) plist.scrollTop = y + ROW - plist.clientHeight; }
+  drawRows();
+  const my = ++pseq;
+  try { const p = await backend.call('packet', k); if (my === pseq && p) detail(p); } catch (e) { if (my === pseq) $('#plain').textContent = e.message; }
 }
 
 /* ---------- details + bytes ---------- */
@@ -1134,14 +1530,14 @@ function fld(f) {
   return f.kids ? `<details><summary class="fl" data-o="${f.off}" data-l="${f.len}">${lab}</summary>${f.kids.map(fld).join('')}</details>` : `<div class="fl" data-o="${f.off}" data-l="${f.len}">${lab}</div>`;
 }
 function detail(p) {
-  const pl = $('#plain'), risky = p.creds.length || p.flag;
-  pl.className = 'plain' + (risky ? ' bad' : '');
+  cur = p;
+  const pl = $('#plain');
+  pl.className = 'plain' + (p.risky || p.flag ? ' bad' : '');
   let acts = '';
-  if (p.tcp) acts += `<button class="btn small ghost" type="button" data-act="follow">Follow TCP stream</button>`;
+  if (p.isTcp) acts += `<button class="btn small ghost" type="button" data-act="follow">Follow TCP stream</button>`;
   if (p.conv != null) acts += `<button class="btn small ghost" type="button" data-act="conv">Show this conversation</button>`;
   acts += `<button class="btn small ghost" type="button" data-act="ai">Ask AI about this packet</button>`;
-  const why = p.flag ? cap.insights.filter(x => x.frames.includes(p.no)).map(x => x.title) : [];
-  pl.innerHTML = `<small>Packet ${p.no} in plain English</small>${esc(Core.explain(p))}${why.length ? `<small style="margin-top:6px">Part of: ${esc(why.join(' · '))}</small>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}`;
+  pl.innerHTML = `<small>Packet ${p.no} in plain English</small>${esc(p.explain)}${p.findings.length ? `<small style="margin-top:6px">Part of: ${esc(p.findings.join(' · '))}</small>` : ''}<div class="acts">${acts}</div>`;
   const n = p.layers.length;
   $('#tree').innerHTML = p.layers.map((L, i) => `<details class="layer"${i >= n - 2 || n < 4 ? ' open' : ''}><summary data-o="${L.off}" data-l="${L.len}">${esc(L.title)}</summary>${L.fields.map(fld).join('')}</details>`).join('');
   const d = p.data, lim = Math.min(d.length, 65536); let s = '';
@@ -1171,20 +1567,20 @@ $('#hex').addEventListener('click', e => {
   if (best) { let p = best.parentElement; while (p && p.id !== 'tree') { if (p.tagName === 'DETAILS') p.open = true; p = p.parentElement; } mark(best); best.scrollIntoView({ block: 'nearest' }); }
 });
 $('#plain').addEventListener('click', e => {
-  const a = e.target.closest('[data-act]'); if (!a || sel < 0) return;
-  const p = cap.packets[sel];
+  const a = e.target.closest('[data-act]'); if (!a || !cur) return;
+  const p = cur;
   if (a.dataset.act === 'follow') follow(p);
   if (a.dataset.act === 'conv') setFilter(convFilter(cap.convs[p.conv]));
-  if (a.dataset.act === 'ai') { setTab('ai'); ask(`Explain packet ${p.no} in the context of this capture: what it is, why it was sent, and whether it is suspicious.\n\n${Core.packetDigest(p)}`, `What is packet ${p.no}?`); }
+  if (a.dataset.act === 'ai') { setTab('ai'); ask(`Explain packet ${p.no} in the context of this capture: what it is, why it was sent, and whether it is suspicious.\n\n${p.digest}`, `What is packet ${p.no}?`); }
 });
 
 /* ---------- follow stream ---------- */
 let streamText = '';
-function follow(p) {
-  const segs = Core.followStream(cap, p.conv), c = cap.convs[p.conv];
-  $('#mtitle').textContent = `TCP stream ${p.stream}: ${c.a} ⇄ ${c.b}`;
+async function follow(p) {
+  let r; try { r = await backend.call('stream', p.conv); } catch (e) { return; }
+  $('#mtitle').textContent = `TCP stream ${r.stream}: ${r.a} ⇄ ${r.b}`;
   let total = 0; const parts = [];
-  for (const s of segs) { if (total > 300000) break; const t = show(s.text).slice(0, 300000 - total); total += t.length; parts.push({ ...s, t }); }
+  for (const s of r.segs) { if (total > 300000) break; const t = show(s.text).slice(0, 300000 - total); total += t.length; parts.push({ ...s, t }); }
   streamText = parts.map(s => `--- ${s.from}\n${s.t}`).join('\n');
   $('#mbody').innerHTML = parts.length ? parts.map(s => `<div class="seg ${s.dir}"><span class="who">${esc(s.from)} sent:</span><pre>${esc(s.t)}</pre></div>`).join('') + (total > 300000 ? '<p>Stream shortened for display.</p>' : '')
     : '<p>No data was sent in this connection, only handshake and control packets.</p>';
@@ -1207,11 +1603,11 @@ function renderInsights() {
     <div class="two"><div><h4>Why it matters</h4><p>${esc(x.why)}</p></div><div><h4>What to do</h4><p>${esc(x.todo)}</p></div></div>
     ${x.creds ? `<div class="creds"><table class="stack"><thead><tr><th>Service</th><th>Server</th><th>Username</th><th>Password</th></tr></thead><tbody>${x.creds.map((c, j) => `<tr><td>${esc(c.proto)}${c.where ? ' ' + esc(c.where) : ''}</td><td>${esc(c.host || '')}</td><td>${esc(c.user || '(not captured)')}</td><td><span data-pw="${i}-${j}">${esc(c.masked || '(not captured)')}</span>${c.secret ? `<button class="reveal" type="button" data-rv="${i}-${j}">Reveal</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${x.evidence.length ? `<ul>${x.evidence.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
-    <button class="btn ghost small" type="button" data-show="${i}">Show the ${x.frames.length} packet${x.frames.length > 1 ? 's' : ''}</button></article>`).join('')}</div>`;
+    <button class="btn ghost small" type="button" data-show="${i}">Show the ${x.nframes.toLocaleString()} packet${x.nframes > 1 ? 's' : ''}</button></article>`).join('')}</div>`;
 }
 $('#v-ins').addEventListener('click', e => {
   const s = e.target.closest('[data-show]');
-  if (s) { const x = cap.insights[+s.dataset.show]; setFilter(`frame.number in {${[...new Set(x.frames)].join(' ')}}`); return; }
+  if (s) { setFilter(`finding==${+s.dataset.show + 1}`); return; }
   const r = e.target.closest('[data-rv]');
   if (r) {
     const [i, j] = r.dataset.rv.split('-').map(Number), c = cap.insights[i].creds[j], span = document.querySelector(`[data-pw="${i}-${j}"]`);
@@ -1226,7 +1622,7 @@ function convFilter(c) {
     const [ia, pa] = split(c.a), [ib, pb] = split(c.b), t = c.kind.toLowerCase();
     return `ip.addr==${ia} && ip.addr==${ib} && ${t}.port==${pa} && ${t}.port==${pb}`;
   }
-  return `frame.number in {${c.frames.slice(0, 5000).join(' ')}}`;
+  return `conv==${c.id}`;
 }
 function renderConvs() {
   const cols = [['kind', 'Type'], ['a', 'Address A'], ['b', 'Address B'], ['pkts', 'Packets', 1], ['bytes', 'Bytes', 1], ['ab', 'A → B', 1], ['ba', 'B → A', 1], ['dur', 'Duration', 1]];
@@ -1248,19 +1644,19 @@ function renderStats() {
   const st = cap.stats, mp = st.protocols[0] ? st.protocols[0].pkts : 1, top = st.hosts.slice(0, 10), mh = top[0] ? top[0].tx + top[0].rx : 1;
   $('#v-st').innerHTML = `<div class="sgrid">
    <div class="box"><h3>Traffic over time</h3><div class="legend"><span><i style="background:var(--pr)"></i>Packets</span><span><i style="background:var(--cr)"></i>Packets in a finding</span></div><div class="fig" id="tfig"><svg id="tchart" aria-label="Packets over time"></svg></div></div>
-   <div class="box"><h3>Protocols</h3><div class="bars">${st.protocols.slice(0, 12).map(p => `<div class="bar"><span class="k">${esc(p.name)}</span><span class="t"><i style="width:${(p.pkts / mp * 100).toFixed(1)}%"></i></span><span class="v">${p.pkts.toLocaleString()} · ${(p.pkts / cap.packets.length * 100).toFixed(1)}%</span></div>`).join('')}</div></div>
+   <div class="box"><h3>Protocols</h3><div class="bars">${st.protocols.slice(0, 12).map(p => `<div class="bar"><span class="k">${esc(p.name)}</span><span class="t"><i style="width:${(p.pkts / mp * 100).toFixed(1)}%"></i></span><span class="v">${p.pkts.toLocaleString()} · ${(p.pkts / cap.n * 100).toFixed(1)}%</span></div>`).join('')}</div></div>
    <div class="box"><h3>Top talkers</h3><div class="legend"><span><i style="background:var(--pr)"></i>Sent</span><span><i style="background:color-mix(in srgb,var(--pr) 45%,var(--bg))"></i>Received</span></div><div class="bars">${top.map(h => `<div class="bar"><span class="k" title="${esc(h.ip)}">${esc(h.ip)}</span><span class="t"><i style="width:${(h.tx / mh * 100).toFixed(1)}%"></i><i style="width:${(h.rx / mh * 100).toFixed(1)}%"></i></span><span class="v">${fmtB(h.tx + h.rx)}</span></div>`).join('') || '<p>No IP traffic.</p>'}</div></div>
   </div>`;
-  const fig = $('#tfig'); chartRO.disconnect(); chartRO.observe(fig);
+  chartRO.disconnect(); chartRO.observe($('#tfig'));
 }
 function drawChart() {
   const s = $('#tchart'); if (!s || !cap) return;
   const W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
   const n = Math.max(8, Math.min(90, Math.floor(W / 9))), dur = cap.duration || 1, b = new Array(n).fill(0), f = new Array(n).fill(0);
-  for (const p of cap.packets) { const k = Math.min(n - 1, Math.floor(p.rel / dur * n)); b[k]++; if (p.flag) f[k]++; }
-  const mx = Math.max(1, ...b), L = 40, R = 8, T = 10, B = 26, ih = H - T - B, bw = (W - L - R) / n;
+  for (let i = 0; i < cap.n; i++) { const k = Math.min(n - 1, Math.floor(cap.rel[i] / dur * n)); b[k]++; if (cap.flag[i]) f[k]++; }
+  const mx = Math.max(1, ...b), L = 48, R = 8, T = 10, B = 26, ih = H - T - B, bw = (W - L - R) / n;
   let g = '';
-  for (const t of [0, .5, 1]) { const y = T + ih - t * ih; g += `<line class="g" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(mx * t)}</text>`; }
+  for (const t of [0, .5, 1]) { const y = T + ih - t * ih; g += `<line class="g" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(mx * t).toLocaleString()}</text>`; }
   b.forEach((v, k) => { if (!v) return; const x = L + k * bw + .5, w = Math.max(1, bw - 1.5), h = v / mx * ih, hf = f[k] / mx * ih; g += `<rect class="b" x="${x}" y="${T + ih - h}" width="${w}" height="${h}"/>`; if (hf) g += `<rect class="bf" x="${x}" y="${T + ih - hf}" width="${w}" height="${hf}"/>`; });
   g += `<text x="${L}" y="${H - 6}">0 s</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDur(dur)}</text>`;
   s.innerHTML = g;
@@ -1279,7 +1675,7 @@ Answer in Markdown with these sections, under 380 words in total:
 ### What to do next
 (concrete steps, most important first)
 ### Limits of this analysis`;
-let msgs = [], digest = '', busy = false, sampleFn, apiKey = '';
+let msgs = [], digest = '', aiBusy = false, sampleFn, apiKey = '';
 try { apiKey = sessionStorage.getItem('ps-key') || ''; } catch (e) { }
 async function provider() {
   if (sampleFn === undefined) {
@@ -1289,7 +1685,7 @@ async function provider() {
   return sampleFn ? 'claude' : 'key';
 }
 function resetAI() {
-  msgs = []; digest = Core.summarize(cap, fname);
+  msgs = []; digest = cap.digest;
   $('#aisent').textContent = INSTR + '\n\n---\n' + digest;
   $('#aiout').innerHTML = ''; $('#aigo').textContent = 'Explain this capture'; $('#aiask').hidden = true;
   provider().then(m => { $('#keybox').hidden = !(m === 'key' && !apiKey); });
@@ -1331,10 +1727,10 @@ async function callAPI(messages, onText) {
   return text;
 }
 async function ask(prompt, label) {
-  if (busy || !cap) return;
+  if (aiBusy || !cap) return;
   const mode = await provider();
   if (mode === 'key' && !apiKey) { $('#keybox').hidden = false; $('#apikey').focus(); return; }
-  busy = true; $('#aigo').disabled = true;
+  aiBusy = true; $('#aigo').disabled = true;
   const out = $('#aiout');
   if (label) { const q = document.createElement('div'); q.className = 'turn q'; q.textContent = label; out.appendChild(q); }
   const a = document.createElement('div'); a.className = 'turn md'; a.innerHTML = '<p class="dots">Reading the capture</p>'; out.appendChild(a);
@@ -1354,7 +1750,7 @@ async function ask(prompt, label) {
   } catch (e) {
     a.className = 'turn err';
     a.textContent = e && e.code === 'not_granted' ? 'AI is not available in this view.' : e && e.code === 'rate_limited' ? 'Too many requests right now. Wait a minute and try again.' : (e && e.message) || 'Something went wrong talking to the AI.';
-  } finally { busy = false; $('#aigo').disabled = false; }
+  } finally { aiBusy = false; $('#aigo').disabled = false; }
 }
 $('#aigo').addEventListener('click', () => { if (msgs.length) { msgs = []; $('#aiout').innerHTML = ''; } ask('', ''); });
 $('#aiask').addEventListener('submit', e => { e.preventDefault(); const q = $('#aiq').value.trim(); if (!q) return; $('#aiq').value = ''; ask(q, q); });
@@ -1365,6 +1761,30 @@ $('#keyform').addEventListener('submit', e => {
   $('#keybox').hidden = true; ask('', '');
 });
 
+/* ---------- PDF report (built in the backend) ---------- */
+let dlP = null;
+const downloadsNS = () => dlP || (dlP = window.claude && window.claude.use ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null));
+downloadsNS();
+function flash(b, t) { b.textContent = t; clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = 'Download PDF report'; }, 2200); }
+async function savePDF(btn) {
+  btn.textContent = 'Building PDF…';
+  let bytes;
+  try { bytes = await backend.call('pdf', msgs.length > 1 ? msgs[1].content : ''); }
+  catch (e) { flash(btn, 'Could not build the PDF'); return; }
+  const filename = (fname.replace(/\.[^.]+$/, '') || 'capture') + '-report.pdf', blob = new Blob([bytes], { type: 'application/pdf' });
+  const dl = await downloadsNS();
+  if (dl) {
+    try { await dl.save({ filename, data: blob }); flash(btn, 'Saved'); }
+    catch (e) { flash(btn, e && e.code === 'declined' ? 'Download cancelled' : e && e.code === 'rate_limited' ? 'Try again in a moment' : 'Download not available here'); }
+    return;
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  flash(btn, 'Downloaded');
+}
+$('#sum').addEventListener('click', e => { const b = e.target.closest('#pdfbtn'); if (b && cap) savePDF(b); });
+
 /* ---------- tabs, filter form, files ---------- */
 function setTab(t) {
   tab = t;
@@ -1374,7 +1794,7 @@ function setTab(t) {
   if (t === 'st') drawChart();
 }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) setTab(b.dataset.v); });
-$('#fform').addEventListener('submit', e => { e.preventDefault(); if (applyFilter($('#filter').value) && tab !== 'pk') setTab('pk'); });
+$('#fform').addEventListener('submit', async e => { e.preventDefault(); if (await applyFilter($('#filter').value) && tab !== 'pk') setTab('pk'); });
 $('#fclear').addEventListener('click', () => { $('#filter').value = ''; applyFilter(''); });
 $('#ex').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) setFilter(b.dataset.f); });
 $('#file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
